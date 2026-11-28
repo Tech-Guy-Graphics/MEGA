@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Latest YouTube Video</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .video-container {
+      position: relative;
+      width: 100%;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 16 / 9;
+      border-radius: 14px;
+      overflow: hidden;
+      opacity: 0;
+      transform: translateY(24px);
+    }
+
+    .video-container.is-loaded {
+      animation: fadeInUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 1.5s forwards;
+    }
+
+    .video-container iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      pointer-events: none;
+    }
+
+    @keyframes fadeInUp {
+      from {
+        opacity: 0;
+        transform: translateY(24px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="video-container" id="video-wrapper">
+    <iframe
+      id="latest-yt-video"
+      referrerpolicy="strict-origin-when-cross-origin"
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+      allowfullscreen>
+    </iframe>
+  </div>
+
+  <script>
+    const channelId = 'UCdOciFC5xxaT8NPWdMZSAOg'; // Replace with target Channel ID
+    const rssUrl = encodeURIComponent(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`);
+    const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${rssUrl}`;
+
+    fetch(apiUrl)
+      .then(response => response.json())
+      .then(data => {
+        if (data.items && data.items.length > 0) {
+          const latestVideoId = data.items[0].guid.split(':')[2];
+          const wrapper = document.getElementById('video-wrapper');
+          const iframe = document.getElementById('latest-yt-video');
+
+          const params = new URLSearchParams({
+            autoplay: '1',
+            mute: '1',
+            controls: '0',
+            rel: '0',
+            modestbranding: '1',
+            playsinline: '1',
+            iv_load_policy: '3',
+            loop: '1',
+            playlist: latestVideoId
+          });
+
+          iframe.addEventListener('load', () => {
+            wrapper.classList.add('is-loaded');
+          }, { once: true });
+
+          iframe.src = `https://www.youtube.com/embed/${latestVideoId}?${params.toString()}`;
+        }
+      })
+      .catch(error => console.error('Error fetching YouTube feed:', error));
+  </script>
+
+</body>
+</html>
