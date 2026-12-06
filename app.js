@@ -16,7 +16,7 @@ const DISCORD_CONFIG = {
   // Must match your exact GitHub Pages URL in Discord Developer Portal -> OAuth2 -> Redirects
   redirectUri: window.location.origin + window.location.pathname,
   // Whitelist Discord User IDs allowed to control the stream overlay
-  allowedUserIds: ["YOUR_DISCORD_USER_ID"]
+  allowedUserIds: ["511244062947540993"]
 };
 
 // Initialize Firebase
