@@ -108,7 +108,6 @@ document.getElementById("editTeamModalForm").addEventListener("submit", async fu
   closeEditTeamModal();
 });
 
-// Admin Checkbox Info Icon (Hover + Click)
 const adminInfoBtn = document.getElementById("adminInfoBtn");
 const adminInfoTooltip = document.getElementById("adminInfoTooltip");
 
@@ -134,7 +133,8 @@ let currentUserIsAdmin = false;
 let accessUsersMap = {};
 let latestDonationsMap = {};
 let latestCharityData = null;
-const seenDonationIds = new Set();
+let donorSearchQuery = "";
+const newDonationTimestamps = new Map();
 let initialDonationsLoaded = false;
 
 function getDiscordAvatarUrl(user) {
@@ -312,10 +312,14 @@ function formatRelativeTime(isoOrMs) {
   return diffDay === 1 ? "1 day ago" : diffDay + " days ago";
 }
 
-function formatRemainingDuration(endsAtMs) {
-  const remainingSec = Math.max(0, Math.floor((endsAtMs - Date.now()) / 1000));
-  const mins = Math.floor(remainingSec / 60);
-  const secs = remainingSec % 60;
+function formatDurationWithHours(endsAtMs) {
+  const totalSec = Math.max(0, Math.floor((endsAtMs - Date.now()) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) {
+    return hrs + "h " + String(mins).padStart(2, "0") + "m " + String(secs).padStart(2, "0") + "s";
+  }
   return mins + "m " + String(secs).padStart(2, "0") + "s";
 }
 
@@ -339,6 +343,18 @@ function renderGimmickDescriptionHtml(rawText) {
   }).join("") + "</ul>";
 }
 
+function isDonationMatched(d, charity) {
+  if (Number(d.matchMultiplier || 0) > 0) return true;
+  const donTime = d.completedAt ? Date.parse(d.completedAt) : 0;
+  if (!donTime || !charity) return false;
+  const events = Array.isArray(charity.matchEvents) ? charity.matchEvents : Object.values(charity.matchEvents || {});
+  return events.some(function (ev) {
+    const start = Number(ev.startsAt || 0);
+    const end = Number(ev.endsAt || 0);
+    return start > 0 && donTime >= start && (!end || donTime <= end);
+  });
+}
+
 function renderCharityAndMatches(charity) {
   if (!charity) return;
   latestCharityData = charity;
@@ -352,26 +368,73 @@ function renderCharityAndMatches(charity) {
   document.getElementById("goalAmount").textContent = "/ $" + goal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " Goal";
   document.getElementById("charityProgressBar").style.width = pct + "%";
 
+  const avatarEl = document.getElementById("campaignAvatar");
+  if (charity.avatarUrl) {
+    avatarEl.src = charity.avatarUrl;
+    avatarEl.alt = charity.title || "Campaign Avatar";
+    avatarEl.classList.remove("hidden");
+  } else {
+    avatarEl.classList.add("hidden");
+  }
+
+  // Only show match segments on the progress bar if a donation was matched or match is active
   const segmentsEl = document.getElementById("dashMatchSegments");
   const matches = Array.isArray(charity.matchEvents) ? charity.matchEvents : Object.values(charity.matchEvents || {});
-  segmentsEl.innerHTML = matches.map(function (seg) {
-    const startPct = Math.max(0, Math.min(100, (Number(seg.startAmount || 0) / goal) * 100));
-    const endPct = Math.max(startPct, Math.min(100, (Number(seg.endAmount || seg.startAmount || 0) / goal) * 100));
-    const widthPct = Math.max(1.5, endPct - startPct);
-    return "<div class=\"match-segment-mark\" style=\"left: " + startPct + "%; width: " + widthPct + "%;\"></div>";
-  }).join("");
+  const allDonations = Object.values(latestDonationsMap);
+  const activeMatch = charity.activeMatch;
+  const hasActiveOrMatched = Boolean(activeMatch && Number(activeMatch.endsAt || 0) > Date.now()) ||
+    allDonations.some(function (d) { return isDonationMatched(d, charity); });
+
+  if (!hasActiveOrMatched) {
+    segmentsEl.innerHTML = "";
+  } else {
+    segmentsEl.innerHTML = matches.map(function (seg) {
+      const startPct = Math.max(0, Math.min(100, (Number(seg.startAmount || 0) / goal) * 100));
+      const endPct = Math.max(startPct, Math.min(100, (Number(seg.endAmount || seg.startAmount || 0) / goal) * 100));
+      const widthPct = Math.max(1.5, endPct - startPct);
+      return "<div class=\"match-segment-mark\" style=\"left: " + startPct + "%; width: " + widthPct + "%;\"></div>";
+    }).join("");
+  }
 
   const bannerEl = document.getElementById("dashActiveMatchBanner");
   const textEl = document.getElementById("dashActiveMatchText");
-  const activeMatch = charity.activeMatch;
   if (activeMatch && Number(activeMatch.endsAt || 0) > Date.now()) {
     const mult = Number(activeMatch.multiplier || 2);
-    const timerStr = formatRemainingDuration(Number(activeMatch.endsAt));
+    const timerStr = formatDurationWithHours(Number(activeMatch.endsAt));
     textEl.textContent = mult + "x Donation Matching is Active for " + timerStr;
     bannerEl.classList.remove("hidden");
   } else {
     bannerEl.classList.add("hidden");
   }
+}
+
+function updateTopDonator(allItems) {
+  const nameEl = document.getElementById("topDonatorName");
+  const amtEl = document.getElementById("topDonatorAmount");
+  if (!allItems.length) {
+    nameEl.textContent = "No donations yet";
+    amtEl.textContent = "$0.00";
+    return;
+  }
+
+  const totalsByDonor = new Map();
+  allItems.forEach(function (d) {
+    const donor = (d.donorName || "Anonymous").trim();
+    const prev = totalsByDonor.get(donor) || 0;
+    totalsByDonor.set(donor, prev + Number(d.amount || 0));
+  });
+
+  let topName = "Anonymous";
+  let topTotal = 0;
+  totalsByDonor.forEach(function (total, donor) {
+    if (total > topTotal) {
+      topTotal = total;
+      topName = donor;
+    }
+  });
+
+  nameEl.textContent = topName;
+  amtEl.textContent = "$" + topTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function renderDonations(val, newlyArrivedIds, animateRows) {
@@ -380,35 +443,54 @@ function renderDonations(val, newlyArrivedIds, animateRows) {
   const listEl = document.getElementById("donationList");
   const badgeEl = document.getElementById("donationCountBadge");
 
-  if (!val || !Object.keys(val).length) {
-    badgeEl.textContent = "0";
-    listEl.innerHTML = "<p class=\"muted subfont\">No donations recorded yet.</p>";
+  const allItems = val ? Object.values(val) : [];
+  updateTopDonator(allItems);
+
+  const query = donorSearchQuery.trim().toLowerCase();
+  const filtered = allItems
+    .filter(function (d) {
+      if (!query) return true;
+      return String(d.donorName || "Anonymous").toLowerCase().indexOf(query) !== -1;
+    })
+    .sort(function (a, b) {
+      return Date.parse(b.completedAt || 0) - Date.parse(a.completedAt || 0);
+    });
+
+  badgeEl.textContent = String(filtered.length);
+
+  if (!filtered.length) {
+    listEl.innerHTML = "<p class=\"muted subfont\">" + (query ? "No matching donors found." : "No donations recorded yet.") + "</p>";
     return;
   }
 
-  const items = Object.values(val).sort(function (a, b) {
-    return Date.parse(b.completedAt || 0) - Date.parse(a.completedAt || 0);
-  });
-  badgeEl.textContent = String(items.length);
-
-  listEl.innerHTML = items.map(function (d) {
+  const now = Date.now();
+  listEl.innerHTML = filtered.map(function (d) {
     const isNew = newSet.has(d.id);
+    const seenAt = newDonationTimestamps.get(d.id) || 0;
+    const showNewChip = seenAt > 0 && (now - seenAt) <= 10000;
+
     const rowClasses = ["donation-item"];
     if (shouldAnimate) rowClasses.push("is-enter");
     if (isNew) rowClasses.push("is-new");
 
+    const matched = isDonationMatched(d, latestCharityData);
     const matchMultiplier = Number(d.matchMultiplier || 0);
-    const matchBadgeHtml = matchMultiplier > 0
-      ? "<span class=\"match-chip subfont\">" + escapeHtml(String(matchMultiplier)) + "x Donation Match</span>"
+    const matchBadgeHtml = matched
+      ? "<span class=\"match-chip subfont\">" + escapeHtml(String(matchMultiplier > 0 ? matchMultiplier : 2)) + "x Donation Match</span>"
+      : "";
+
+    const newBadgeHtml = showNewChip
+      ? "<span class=\"new-chip subfont\">NEW</span>"
       : "";
 
     return "<div class=\"" + rowClasses.join(" ") + "\">" +
       "<div class=\"donation-top\">" +
         "<div class=\"donation-donor-group\">" +
+          newBadgeHtml +
           "<span>" + escapeHtml(d.donorName || "Anonymous") + "</span>" +
           matchBadgeHtml +
         "</div>" +
-        "<span class=\"donation-amount\">$" + Number(d.amount || 0).toFixed(2) + "</span>" +
+        "<span class=\"donation-amount " + (matched ? "is-matched" : "") + "\">$" + Number(d.amount || 0).toFixed(2) + "</span>" +
       "</div>" +
       "<div class=\"donation-meta subfont\">" +
         "<span class=\"donation-comment\">" + (d.comment ? escapeHtml(d.comment) : "No message") + "</span>" +
@@ -418,7 +500,19 @@ function renderDonations(val, newlyArrivedIds, animateRows) {
   }).join("");
 }
 
-// Refresh every 30 seconds without playing fade animations
+document.getElementById("donorSearchInput").addEventListener("input", function (e) {
+  donorSearchQuery = e.target.value || "";
+  renderDonations(latestDonationsMap, new Set(), false);
+});
+
+// Continuously update donation match timer every second
+setInterval(function () {
+  if (latestCharityData && latestCharityData.activeMatch && Number(latestCharityData.activeMatch.endsAt || 0) > Date.now()) {
+    renderCharityAndMatches(latestCharityData);
+  }
+}, 1000);
+
+// Refresh donation timestamps & NEW badges every 30 seconds without fade animation
 setInterval(function () {
   if (Object.keys(latestDonationsMap).length > 0) {
     renderDonations(latestDonationsMap, new Set(), false);
@@ -500,22 +594,28 @@ function initDashboardListeners() {
     const val = snap.val() || {};
     latestDonationsMap = val;
     const newlyArrived = new Set();
+    const now = Date.now();
 
     if (initialDonationsLoaded) {
       Object.keys(val).forEach(function (id) {
-        if (!seenDonationIds.has(id)) {
+        if (!newDonationTimestamps.has(id)) {
           newlyArrived.add(id);
+          newDonationTimestamps.set(id, now);
+        }
+      });
+    } else {
+      Object.keys(val).forEach(function (id) {
+        if (!newDonationTimestamps.has(id)) {
+          newDonationTimestamps.set(id, 0);
         }
       });
     }
 
-    seenDonationIds.clear();
-    Object.keys(val).forEach(function (id) {
-      seenDonationIds.add(id);
-    });
     initialDonationsLoaded = true;
-
     renderDonations(val, newlyArrived, true);
+    if (latestCharityData) {
+      renderCharityAndMatches(latestCharityData);
+    }
   });
 
   db.ref("config/allowedDiscordIds").on("value", function (snap) {
@@ -777,6 +877,19 @@ document.getElementById("liveControlForm").addEventListener("submit", async func
   await db.ref("publicState/match").set(payload);
 });
 
+document.getElementById("replayDonationPopupBtn").addEventListener("click", async function () {
+  const sorted = Object.values(latestDonationsMap).sort(function (a, b) {
+    return Date.parse(b.completedAt || 0) - Date.parse(a.completedAt || 0);
+  });
+  const latest = sorted[0];
+  if (!latest) return;
+
+  await db.ref("publicState/replayDonation").set({
+    replayId: Date.now(),
+    donation: latest
+  });
+});
+
 document.getElementById("panelAddTeam").addEventListener("submit", async function (e) {
   e.preventDefault();
   const name = document.getElementById("presetTeamName").value.trim();
@@ -854,21 +967,36 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
   );
 });
 
+function showPageTab(targetId) {
+  document.querySelectorAll(".page-panel").forEach(function (p) {
+    p.classList.add("hidden");
+  });
+
+  if (targetId === "tabControl" && !currentUserIsAdmin) {
+    document.querySelectorAll(".page-tab-btn").forEach(function (b) {
+      b.classList.toggle("active", b.dataset.page === "tabControl");
+    });
+    document.getElementById("adminRestrictedView").classList.remove("hidden");
+    return;
+  }
+
+  document.querySelectorAll(".page-tab-btn").forEach(function (b) {
+    b.classList.toggle("active", b.dataset.page === targetId);
+  });
+  const panel = document.getElementById(targetId);
+  if (panel) {
+    panel.classList.remove("hidden");
+  }
+}
+
 document.querySelectorAll(".page-tab-btn").forEach(function (btn) {
   btn.addEventListener("click", function () {
-    const targetId = btn.dataset.page;
-    const panel = targetId ? document.getElementById(targetId) : null;
-    if (!panel) return;
-
-    document.querySelectorAll(".page-tab-btn").forEach(function (b) {
-      b.classList.remove("active");
-    });
-    document.querySelectorAll(".page-panel").forEach(function (p) {
-      p.classList.add("hidden");
-    });
-    btn.classList.add("active");
-    panel.classList.remove("hidden");
+    showPageTab(btn.dataset.page);
   });
+});
+
+document.getElementById("backToDashboardBtn").addEventListener("click", function () {
+  showPageTab("tabDashboard");
 });
 
 function switchPresetPanel(panelId) {
@@ -891,7 +1019,7 @@ document.querySelectorAll(".preset-tab-btn").forEach(function (btn) {
 });
 
 function escapeHtml(str) {
-  return String(str ?? "").replace(/[&<>"']/g, function (m) {
+  return String(str != null ? str : "").replace(/[&<>"']/g, function (m) {
     return {
       "&": "&amp;",
       "<": "&lt;",
@@ -901,5 +1029,6 @@ function escapeHtml(str) {
     }[m];
   });
 }
+
 
 checkDiscordAuth();

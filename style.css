@@ -3,6 +3,7 @@
   --primary-hover: #d40000;
   --accent: #24cece;
   --accent-dark: #19a8a8;
+  --blue-accent: #0095ff;
   --match-pink: #ff0095;
   --progress-green: #16a34a;
   --bg: #ffffff;
@@ -266,6 +267,26 @@ body {
   animation: fadeSlideIn 0.25s ease-out both;
 }
 
+/* Admin Lock View */
+.admin-lock-card {
+  max-width: 480px;
+  margin: 3.5rem auto;
+  padding: 2rem 1.5rem;
+}
+
+.lock-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--primary);
+  margin-bottom: 0.75rem;
+}
+
 /* Tabs & Presence */
 .top-utility-bar {
   display: flex;
@@ -370,6 +391,16 @@ body {
   border-radius: var(--radius);
 }
 
+.new-chip {
+  display: inline-block;
+  background-color: var(--blue-accent);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 900;
+  padding: 0.16rem 0.5rem;
+  border-radius: var(--radius);
+}
+
 /* Charity Banner & Match Segments */
 .charity-header {
   display: flex;
@@ -378,6 +409,21 @@ body {
   flex-wrap: wrap;
   gap: 0.75rem;
   margin-bottom: 0.75rem;
+}
+
+.campaign-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.campaign-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius);
+  object-fit: cover;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
 }
 
 .amount-raised {
@@ -421,7 +467,7 @@ body {
   top: 0;
   bottom: 0;
   background-color: var(--match-pink);
-  opacity: 0.88;
+  opacity: 0.9;
 }
 
 .match-active-banner {
@@ -429,12 +475,58 @@ body {
   animation: fadeSlideIn 0.22s ease-out both;
 }
 
-/* Donations */
+/* Top Donator & Donations */
+.top-donator-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.7rem 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.top-donator-details {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+}
+
+.top-donator-name {
+  font-size: 1rem;
+  font-weight: 900;
+}
+
+.top-donator-amount {
+  font-size: 1rem;
+  font-weight: 900;
+  color: var(--primary);
+}
+
 .card-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 0.85rem;
+}
+
+.donations-header {
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.donations-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.donor-search-input {
+  width: 220px;
 }
 
 .donation-feed {
@@ -472,8 +564,12 @@ body {
 }
 
 .donation-amount {
-  color: var(--primary);
+  color: var(--progress-green);
   font-weight: 900;
+}
+
+.donation-amount.is-matched {
+  color: var(--match-pink);
 }
 
 .donation-meta {
@@ -557,9 +653,12 @@ body {
 }
 
 .live-team-score {
-  font-size: 1.5rem;
+  font-size: 1.45rem;
   font-weight: 900;
-  color: var(--primary);
+  color: #ffffff;
+  background-color: var(--blue-accent);
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius);
 }
 
 .live-vs {

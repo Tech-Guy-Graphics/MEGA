@@ -62,9 +62,12 @@
       <!-- Charity Progress & Match Segments -->
       <div class="card charity-banner">
         <div class="charity-header">
-          <div>
-            <span class="badge badge-accent subfont">TILTIFY CAMPAIGN</span>
-            <h2 id="campaignTitle">Charity Tournament</h2>
+          <div class="campaign-title-wrap">
+            <img id="campaignAvatar" src="" alt="" class="campaign-avatar hidden" />
+            <div>
+              <span class="badge badge-accent subfont">TILTIFY CAMPAIGN</span>
+              <h2 id="campaignTitle">Charity Tournament</h2>
+            </div>
           </div>
           <div class="charity-numbers">
             <span id="raisedAmount" class="amount-raised">$0.00</span>
@@ -80,12 +83,24 @@
         </div>
       </div>
 
-      <!-- Donations List -->
+      <!-- Top Donator + Search + Donations List -->
       <div class="card">
-        <div class="card-header">
-          <h3>Donations</h3>
-          <span class="badge subfont" id="donationCountBadge">0</span>
+        <div class="top-donator-box" id="topDonatorBox">
+          <span class="badge badge-accent subfont">TOP DONATOR</span>
+          <div class="top-donator-details">
+            <strong id="topDonatorName" class="top-donator-name">No donations yet</strong>
+            <span id="topDonatorAmount" class="top-donator-amount">$0.00</span>
+          </div>
         </div>
+
+        <div class="card-header donations-header">
+          <h3>Donations</h3>
+          <div class="donations-controls">
+            <input type="search" id="donorSearchInput" class="donor-search-input subfont" placeholder="Search donor name..." aria-label="Search donor name" />
+            <span class="badge subfont" id="donationCountBadge">0</span>
+          </div>
+        </div>
+
         <div id="donationList" class="donation-feed">
           <p class="muted subfont">No donations recorded yet.</p>
         </div>
@@ -129,6 +144,21 @@
           </div>
           <div id="dashGimmickDesc" class="gimmick-rich-desc subfont"></div>
         </div>
+      </div>
+    </section>
+
+    <!-- Non-Admin Restriction Notice -->
+    <section id="adminRestrictedView" class="page-panel hidden anim-fade-slide">
+      <div class="card admin-lock-card text-center">
+        <div class="lock-icon-wrap" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+        </div>
+        <h3>Administrator Access Required</h3>
+        <p class="subfont">You need Administrator access to continue</p>
+        <button type="button" id="backToDashboardBtn" class="btn btn-primary">Back to Dashboard</button>
       </div>
     </section>
 
@@ -236,6 +266,7 @@
             </div>
 
             <button type="submit" id="updateLiveBtn" class="btn btn-primary btn-full">Update Live Overlay</button>
+            <button type="button" id="replayDonationPopupBtn" class="btn btn-accent btn-full">Replay Latest Donation Popup</button>
           </form>
         </div>
 
