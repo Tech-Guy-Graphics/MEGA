@@ -1,5 +1,5 @@
 // ==========================================
-// 1. CONFIGURATION (Fill in your credentials)
+// 1. CONFIGURATION
 // ==========================================
 const firebaseConfig = {
     apiKey: "AIzaSyD1qmVr4DNOK7GVSlqIIAgwtx-IMsmHVjc",
@@ -14,16 +14,13 @@ const firebaseConfig = {
 const DISCORD_CONFIG = {
   clientId: "1577793539985776753",
   // Must match your exact GitHub Pages URL in Discord Developer Portal -> OAuth2 -> Redirects
-  redirectUri: window.location.origin + window.location.pathname,
-  // Whitelist Discord User IDs allowed to control the stream overlay
-  allowedUserIds: ["511244062947540993"]
+  redirectUri: window.location.origin + window.location.pathname
 };
 
 // Initialize Firebase
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.database();
-const functions = firebase.functions();
 
 // ==========================================
 // 2. THEME TOGGLE (Light / Dark Mode)
@@ -42,7 +39,7 @@ themeToggle.addEventListener("click", () => {
 });
 
 // ==========================================
-// 3. SERVERLESS DISCORD OAUTH2 AUTHENTICATION
+// 3. SERVERLESS DISCORD OAUTH2 + FIREBASE ALLOWLIST
 // ==========================================
 function startDiscordLogin() {
   const scope = encodeURIComponent("identify");
@@ -54,13 +51,11 @@ document.getElementById("discordLoginBtn").addEventListener("click", startDiscor
 document.getElementById("discordLoginGateBtn").addEventListener("click", startDiscordLogin);
 
 async function checkDiscordAuth() {
-  // Check URL hash for OAuth implicit token
   const hash = new URLSearchParams(window.location.hash.slice(1));
   let accessToken = hash.get("access_token");
 
   if (accessToken) {
     sessionStorage.setItem("discord_token", accessToken);
-    // Clean token from URL bar
     window.history.replaceState({}, document.title, window.location.pathname);
   } else {
     accessToken = sessionStorage.getItem("discord_token");
@@ -72,26 +67,30 @@ async function checkDiscordAuth() {
     const res = await fetch("https://discord.com/api/users/@me", {
       headers: { Authorization: `Bearer ${accessToken}` }
     });
-    if (!res.ok) throw new Error("Token expired");
+    if (!res.ok) throw new Error("Discord token expired or invalid");
     const user = await res.json();
 
-    if (!DISCORD_CONFIG.allowedUserIds.includes(user.id)) {
+    // Sign into Firebase Anonymously so Realtime Database rules can be evaluated
+    await auth.signInAnonymously();
+
+    // Check Firebase Realtime Database allowlist for this Discord User ID
+    const allowSnap = await db.ref(`config/allowedDiscordIds/${user.id}`).once("value");
+    if (allowSnap.val() !== true) {
+      await auth.signOut();
+      sessionStorage.removeItem("discord_token");
       const errEl = document.getElementById("authError");
       errEl.textContent = `Access Denied: Discord user ${user.username} (${user.id}) is not authorized.`;
       errEl.classList.remove("hidden");
-      sessionStorage.removeItem("discord_token");
       return;
     }
 
-    // Sign into Firebase Anonymously so Realtime Database rules allow writes
-    await auth.signInAnonymously();
-
     // Update Navbar & Unlock Dashboard
     document.getElementById("authContainer").innerHTML = `
-      <span class="badge badge-accent">${user.username}</span>
+      <span class="badge badge-accent">${escapeHtml(user.username)}</span>
       <button id="logoutBtn" class="btn btn-outline">Logout</button>
     `;
-    document.getElementById("logoutBtn").addEventListener("click", () => {
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await auth.signOut();
       sessionStorage.removeItem("discord_token");
       window.location.reload();
     });
@@ -100,6 +99,7 @@ async function checkDiscordAuth() {
     document.getElementById("dashboard").classList.remove("hidden");
     initDashboardListeners();
   } catch (err) {
+    console.error("Auth check failed:", err);
     sessionStorage.removeItem("discord_token");
   }
 }
@@ -111,20 +111,38 @@ let savedTeams = {};
 let savedRounds = {};
 
 function initDashboardListeners() {
-  // Listen to Charity Totals
+  // Listen to Charity Totals (synced by StreamElements widget)
   db.ref("publicState/charity").on("value", (snap) => {
     const data = snap.val();
     if (!data) return;
     document.getElementById("campaignTitle").textContent = data.title || "Charity Tournament";
     const raised = Number(data.raised || 0);
     const goal = Number(data.goal || 1);
-    document.getElementById("raisedAmount").textContent = `$${raised.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
-    document.getElementById("goalAmount").textContent = `/ $${goal.toLocaleString(undefined, { minimumFractionDigits: 2 })} Goal`;
+    document.getElementById("raisedAmount").textContent = `$${raised.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    document.getElementById("goalAmount").textContent = `/ $${goal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Goal`;
     const pct = Math.min(100, (raised / goal) * 100);
     document.getElementById("charityProgressBar").style.width = `${pct}%`;
   });
 
-  // Listen to Live Match State (Populate form on load/refresh)
+  // Listen to Tiltify Lookup Status
+  db.ref("config/tiltifyLookup").on("value", (snap) => {
+    const cfg = snap.val();
+    if (!cfg) return;
+    document.getElementById("tiltifyEntityType").value = cfg.entityType || "user";
+    document.getElementById("tiltifyOwnerSlug").value = cfg.ownerSlug || "";
+    document.getElementById("tiltifyCampaignSlug").value = cfg.campaignSlug || "";
+
+    const statusEl = document.getElementById("tiltifyStatus");
+    if (cfg.status === "connected") {
+      statusEl.textContent = `Connected: "${cfg.resolvedName}" (Campaign ID: ${cfg.campaignId})`;
+    } else if (cfg.status === "error") {
+      statusEl.textContent = `Lookup Error: ${cfg.errorMessage || "Could not find campaign."}`;
+    } else if (cfg.status === "pending") {
+      statusEl.textContent = "Lookup queued — waiting for StreamElements widget to resolve campaign ID...";
+    }
+  });
+
+  // Populate Live Match State on load/refresh
   db.ref("publicState/match").once("value", (snap) => {
     const m = snap.val();
     if (!m) return;
@@ -146,7 +164,7 @@ function initDashboardListeners() {
     const teamASel = document.getElementById("teamASelect");
     const teamBSel = document.getElementById("teamBSelect");
     const optionsHtml = `<option value="">-- Pick Saved Team --</option>` +
-      Object.entries(savedTeams).map(([id, t]) => `<option value="${id}">${t.name}</option>`).join("");
+      Object.entries(savedTeams).map(([id, t]) => `<option value="${id}">${escapeHtml(t.name)}</option>`).join("");
     teamASel.innerHTML = optionsHtml;
     teamBSel.innerHTML = optionsHtml;
   });
@@ -156,7 +174,7 @@ function initDashboardListeners() {
     savedRounds = snap.val() || {};
     const roundSel = document.getElementById("roundPresetSelect");
     roundSel.innerHTML = `<option value="">-- Custom / Manual Entry --</option>` +
-      Object.entries(savedRounds).map(([id, r]) => `<option value="${id}">${r.roundName} (${r.gimmickTitle})</option>`).join("");
+      Object.entries(savedRounds).map(([id, r]) => `<option value="${id}">${escapeHtml(r.roundName)} (${escapeHtml(r.gimmickTitle)})</option>`).join("");
   });
 
   // Listen to Persistent Donation History
@@ -254,23 +272,16 @@ document.getElementById("addRoundForm").addEventListener("submit", async (e) => 
   e.target.reset();
 });
 
-// Resolve Tiltify Campaign ID via Cloud Function
+// Queue Tiltify Campaign Lookup for the StreamElements Worker
 document.getElementById("tiltifyLookupForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const statusEl = document.getElementById("tiltifyStatus");
-  statusEl.textContent = "Looking up campaign on Tiltify...";
-
-  try {
-    const resolveFn = functions.httpsCallable("resolveTiltifyCampaign");
-    const result = await resolveFn({
-      entityType: document.getElementById("tiltifyEntityType").value,
-      ownerSlug: document.getElementById("tiltifyOwnerSlug").value.trim(),
-      campaignSlug: document.getElementById("tiltifyCampaignSlug").value.trim()
-    });
-    statusEl.textContent = `Connected to "${result.data.campaign.name}" (ID: ${result.data.campaign.id})`;
-  } catch (err) {
-    statusEl.textContent = `Error: ${err.message}`;
-  }
+  await db.ref("config/tiltifyLookup").set({
+    entityType: document.getElementById("tiltifyEntityType").value,
+    ownerSlug: document.getElementById("tiltifyOwnerSlug").value.trim(),
+    campaignSlug: document.getElementById("tiltifyCampaignSlug").value.trim(),
+    status: "pending",
+    requestedAt: Date.now()
+  });
 });
 
 // Tab Switching
