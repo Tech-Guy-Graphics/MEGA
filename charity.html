@@ -3,218 +3,317 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tournament & Charity Control Hub</title>
+  <title>Charity Dashboard</title>
   <link rel="icon" type="image/svg+xml" href="./logo.svg" />
   <link rel="stylesheet" href="./style.css" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@600;700;900&display=swap" rel="stylesheet">
 </head>
 <body>
-  <!-- Header -->
+  <!-- Top Navbar -->
   <header class="navbar">
     <div class="nav-brand">
-      <img src="./logo.svg" alt="Tournament Logo" class="brand-logo" />
-      <div>
-        <h1>Tournament Control Hub</h1>
-        <span class="subtitle">Live Match & Charity Director</span>
-      </div>
+      <img src="./logo.svg" alt="Charity Dashboard Logo" class="brand-logo" />
+      <span class="brand-title">Charity Dashboard</span>
     </div>
+
     <div class="nav-actions">
-      <button id="themeToggle" class="btn btn-outline" title="Toggle Dark/Light Mode">🌙 Dark Mode</button>
-      <div id="authContainer">
-        <button id="discordLoginBtn" class="btn btn-primary">Login with Discord</button>
+      <button id="themeToggle" class="btn btn-icon" type="button" aria-label="Toggle Light or Dark Mode" title="Toggle Light or Dark Mode">
+        <!-- Sun/Moon SVG swapped dynamically by app.js -->
+        <svg id="themeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+        </svg>
+      </button>
+
+      <div id="authContainer" class="auth-area">
+        <button id="discordLoginBtn" class="btn btn-primary" type="button">Login with Discord</button>
       </div>
     </div>
   </header>
 
   <!-- Login Gate -->
-  <main id="loginGate" class="container gate-box">
+  <main id="loginGate" class="container gate-box anim-fade-slide">
     <div class="card text-center">
       <img src="./logo.svg" alt="Logo" class="gate-logo" />
-      <h2>Authentication Required</h2>
-      <p>Sign in with your authorized Discord account to manage tournament matchups, gimmicks, and Tiltify sync.</p>
-      <button id="discordLoginGateBtn" class="btn btn-primary">Sign in via Discord</button>
+      <h2>Discord Sign-In Required</h2>
+      <p class="subfont">Authenticate with an authorized Discord account to view live tournament status and manage controls.</p>
+      <button id="discordLoginGateBtn" class="btn btn-primary" type="button">Login with Discord</button>
       <p id="authError" class="error-text hidden"></p>
     </div>
   </main>
 
-  <!-- Main Dashboard (Hidden until Discord Auth succeeds) -->
+  <!-- Authenticated App -->
   <main id="dashboard" class="container hidden">
-    
-    <!-- Top Bar: Charity Progress & Tiltify Setup -->
-    <section class="card charity-banner">
-      <div class="charity-header">
-        <div>
-          <span class="badge badge-accent">LIVE TILTIFY CAMPAIGN</span>
-          <h2 id="campaignTitle">Loading Campaign...</h2>
-        </div>
-        <div class="charity-numbers">
-          <span id="raisedAmount" class="amount-raised">$0.00</span>
-          <span id="goalAmount" class="amount-goal">/ $0.00 Goal</span>
-        </div>
+    <!-- Primary Page Tabs & Active Presence -->
+    <div class="top-utility-bar anim-fade-slide">
+      <nav class="page-tabs" role="tablist">
+        <button class="page-tab-btn active" type="button" data-page="tabDashboard">Dashboard</button>
+        <button class="page-tab-btn" type="button" data-page="tabControl">Control</button>
+      </nav>
+
+      <div class="presence-bar" id="presenceList">
+        <span class="subfont presence-label">Active Now:</span>
+        <span class="subfont muted" id="presenceEmpty">Just you</span>
       </div>
-      <div class="progress-track">
-        <div id="charityProgressBar" class="progress-fill" style="width: 0%;"></div>
+    </div>
+
+    <!-- ===================================== -->
+    <!-- TAB 1: DASHBOARD                      -->
+    <!-- ===================================== -->
+    <section id="tabDashboard" class="page-panel anim-fade-slide">
+      <!-- Charity Progress -->
+      <div class="card charity-banner">
+        <div class="charity-header">
+          <div>
+            <span class="badge badge-accent subfont">TILTIFY CAMPAIGN</span>
+            <h2 id="campaignTitle">Charity Tournament</h2>
+          </div>
+          <div class="charity-numbers">
+            <span id="raisedAmount" class="amount-raised">$0.00</span>
+            <span id="goalAmount" class="amount-goal subfont">/ $0.00 Goal</span>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div id="charityProgressBar" class="progress-fill" style="width: 0%;"></div>
+        </div>
       </div>
 
-      <!-- Tiltify Campaign Resolver -->
-      <details class="tiltify-config">
-        <summary>Configure Tiltify Campaign Lookup</summary>
+      <!-- Recent Donations (Shown right after Charity Progress) -->
+      <div class="card">
+        <div class="card-header">
+          <h3>Recent Donations</h3>
+          <span class="badge subfont" id="donationCountBadge">0</span>
+        </div>
+        <div id="donationList" class="donation-feed">
+          <p class="muted subfont">No donations recorded yet.</p>
+        </div>
+      </div>
+
+      <!-- Current Matchup, Scores & Active Gimmick -->
+      <div class="card">
+        <div class="card-header">
+          <h3 id="dashRoundTitle">Current Matchup</h3>
+          <span class="badge badge-accent subfont" id="dashGimmickStatusBadge">No Gimmick</span>
+        </div>
+
+        <div class="live-matchup-display">
+          <div class="live-team-card" id="dashTeamACard">
+            <img id="dashTeamAPfp" src="" alt="" class="live-team-pfp hidden" />
+            <div class="live-team-info">
+              <div class="live-team-name" id="dashTeamAName">Team 1</div>
+              <span class="gimmick-tag hidden" id="dashTeamAGimmickTag">Gimmick</span>
+            </div>
+            <div class="live-team-score" id="dashTeamAScore">0</div>
+          </div>
+
+          <div class="live-vs">VS</div>
+
+          <div class="live-team-card" id="dashTeamBCard">
+            <img id="dashTeamBPfp" src="" alt="" class="live-team-pfp hidden" />
+            <div class="live-team-info">
+              <div class="live-team-name" id="dashTeamBName">Team 2</div>
+              <span class="gimmick-tag hidden" id="dashTeamBGimmickTag">Gimmick</span>
+            </div>
+            <div class="live-team-score" id="dashTeamBScore">0</div>
+          </div>
+        </div>
+
+        <div id="dashActiveGimmickBox" class="gimmick-display-box hidden anim-fade-slide">
+          <div class="gimmick-display-top">
+            <span class="badge badge-primary subfont" id="dashGimmickTarget">ACTIVE GIMMICK</span>
+            <h4 id="dashGimmickTitle">Gimmick Title</h4>
+          </div>
+          <p id="dashGimmickDesc" class="subfont">Gimmick description</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================== -->
+    <!-- TAB 2: CONTROL                        -->
+    <!-- ===================================== -->
+    <section id="tabControl" class="page-panel hidden anim-fade-slide">
+      <!-- Tiltify Campaign Sync -->
+      <div class="card">
+        <h3>Synced Tiltify Campaign</h3>
         <form id="tiltifyLookupForm" class="grid-form">
           <div>
-            <label>Account Type</label>
+            <label class="subfont">Account Type</label>
             <select id="tiltifyEntityType">
               <option value="user">Individual User</option>
               <option value="team">Charity Team</option>
             </select>
           </div>
           <div>
-            <label>Tiltify Username or Team Slug</label>
-            <input type="text" id="tiltifyOwnerSlug" placeholder="e.g. your-username" required />
+            <label class="subfont">Tiltify Username or Team Slug</label>
+            <input type="text" id="tiltifyOwnerSlug" placeholder="e.g. username or team-slug" required />
           </div>
           <div>
-            <label>Campaign URL Slug</label>
-            <input type="text" id="tiltifyCampaignSlug" placeholder="e.g. charity-showdown-2026" required />
+            <label class="subfont">Campaign Slug or URL</label>
+            <input type="text" id="tiltifyCampaignSlug" placeholder="e.g. charity-cup" required />
           </div>
           <div class="align-end">
             <button type="submit" class="btn btn-accent">Sync Campaign</button>
           </div>
         </form>
-        <p id="tiltifyStatus" class="status-msg"></p>
-      </details>
-    </section>
+        <p id="tiltifyStatus" class="status-msg subfont"></p>
+      </div>
 
-    <div class="dashboard-grid">
-      <!-- Left Column: Live Match & Gimmick Controller -->
-      <section class="card">
-        <div class="card-header">
-          <h3>Live Overlay Controller</h3>
-          <span class="live-indicator">● Synced to Overlay</span>
+      <div class="dashboard-grid">
+        <!-- Live Round, Teams, Score & Gimmick Controller -->
+        <div class="card">
+          <h3>Live Round & Gimmick Controller</h3>
+          <form id="liveControlForm">
+            <div class="form-group">
+              <label class="subfont">Load Round Preset</label>
+              <select id="roundPresetSelect">
+                <option value="">-- Custom / Manual Entry --</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="subfont">Current Round</label>
+              <input type="text" id="currentRoundInput" placeholder="e.g. Round 1 - Finals" required />
+            </div>
+
+            <div class="matchup-grid">
+              <div class="team-box">
+                <label class="subfont">Team 1 Preset</label>
+                <select id="teamASelect">
+                  <option value="">-- Pick Saved Team --</option>
+                </select>
+                <label class="subfont">Team 1 Name</label>
+                <input type="text" id="teamAName" placeholder="Team 1 Name" required />
+                <label class="subfont">Team 1 PFP URL</label>
+                <input type="url" id="teamAPfp" placeholder="https://..." />
+                <label class="subfont">Team 1 Score</label>
+                <input type="number" id="teamAScore" value="0" min="0" />
+              </div>
+
+              <div class="team-box">
+                <label class="subfont">Team 2 Preset</label>
+                <select id="teamBSelect">
+                  <option value="">-- Pick Saved Team --</option>
+                </select>
+                <label class="subfont">Team 2 Name</label>
+                <input type="text" id="teamBName" placeholder="Team 2 Name" required />
+                <label class="subfont">Team 2 PFP URL</label>
+                <input type="url" id="teamBPfp" placeholder="https://..." />
+                <label class="subfont">Team 2 Score</label>
+                <input type="number" id="teamBScore" value="0" min="0" />
+              </div>
+            </div>
+
+            <div class="gimmick-panel">
+              <h4>Round Gimmick</h4>
+              <div class="form-group">
+                <label class="subfont">Team With Gimmick</label>
+                <select id="gimmickTarget">
+                  <option value="none">None</option>
+                  <option value="teamA">Team 1</option>
+                  <option value="teamB">Team 2</option>
+                  <option value="both">Both Teams</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="subfont">Gimmick Title</label>
+                <input type="text" id="gimmickTitle" placeholder="e.g. No Healing Items" />
+              </div>
+              <div class="form-group">
+                <label class="subfont">Gimmick Description</label>
+                <textarea id="gimmickDesc" rows="2" placeholder="Describe the gimmick rules..."></textarea>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-full">Update Live Overlay</button>
+          </form>
         </div>
 
-        <form id="liveControlForm">
-          <div class="form-group">
-            <label>Select Round Preset (Optional Quick-Fill)</label>
-            <select id="roundPresetSelect">
-              <option value="">-- Custom / Manual Entry --</option>
-            </select>
+        <!-- Presets: Add / Edit / Remove Teams & Rounds/Gimmicks -->
+        <div class="right-column">
+          <div class="card">
+            <h3>Teams & Rounds Presets</h3>
+            <div class="tabs">
+              <button class="preset-tab-btn active" type="button" data-preset-panel="panelAddTeam">Add Team</button>
+              <button class="preset-tab-btn" type="button" data-preset-panel="panelAddRound">Add Round/Gimmick</button>
+            </div>
+
+            <!-- Add / Edit Team Form -->
+            <form id="addTeamForm" class="preset-panel anim-fade-slide">
+              <input type="hidden" id="editingTeamId" value="" />
+              <div class="form-group">
+                <label class="subfont">Team Name</label>
+                <input type="text" id="presetTeamName" placeholder="e.g. Alpha Squad" required />
+              </div>
+              <div class="form-group">
+                <label class="subfont">Team PFP URL</label>
+                <input type="url" id="presetTeamPfp" placeholder="https://..." required />
+              </div>
+              <div class="btn-row">
+                <button type="submit" id="saveTeamBtn" class="btn btn-accent">Save Team</button>
+                <button type="button" id="cancelEditTeamBtn" class="btn btn-outline hidden">Cancel</button>
+              </div>
+            </form>
+
+            <!-- Add / Edit Round & Gimmick Form -->
+            <form id="addRoundForm" class="preset-panel hidden anim-fade-slide">
+              <input type="hidden" id="editingRoundId" value="" />
+              <div class="form-group">
+                <label class="subfont">Round Name</label>
+                <input type="text" id="presetRoundName" placeholder="e.g. Semifinals - Match 1" required />
+              </div>
+              <div class="form-group">
+                <label class="subfont">Gimmick Title</label>
+                <input type="text" id="presetGimmickTitle" placeholder="e.g. Pistols Only" required />
+              </div>
+              <div class="form-group">
+                <label class="subfont">Gimmick Description</label>
+                <textarea id="presetGimmickDesc" rows="2" placeholder="Describe the round gimmick..." required></textarea>
+              </div>
+              <div class="btn-row">
+                <button type="submit" id="saveRoundBtn" class="btn btn-accent">Save Round/Gimmick</button>
+                <button type="button" id="cancelEditRoundBtn" class="btn btn-outline hidden">Cancel</button>
+              </div>
+            </form>
+
+            <!-- Manage Existing Teams -->
+            <div class="preset-manager">
+              <h4 class="subfont">Saved Teams</h4>
+              <div id="savedTeamsList" class="manager-list"></div>
+            </div>
+
+            <!-- Manage Existing Rounds/Gimmicks -->
+            <div class="preset-manager">
+              <h4 class="subfont">Saved Rounds & Gimmicks</h4>
+              <div id="savedRoundsList" class="manager-list"></div>
+            </div>
           </div>
 
-          <div class="form-group">
-            <label>Current Round Title</label>
-            <input type="text" id="currentRoundInput" placeholder="e.g. Quarterfinals - Game 1" required />
+          <!-- Discord Access List -->
+          <div class="card">
+            <h3>Discord Access List</h3>
+            <form id="addDiscordUserForm" class="inline-add-form">
+              <input type="text" id="newDiscordUidInput" placeholder="Discord User ID" required />
+              <label class="checkbox-inline subfont">
+                <input type="checkbox" id="newDiscordAdminInput" />
+                Admin
+              </label>
+              <button type="submit" class="btn btn-accent">Add User</button>
+            </form>
+            <div id="accessListContainer" class="access-list"></div>
           </div>
-
-          <div class="matchup-grid">
-            <!-- Team A -->
-            <div class="team-box">
-              <label>Team 1 (Your Team / Left)</label>
-              <select id="teamASelect" class="team-preset-dropdown">
-                <option value="">-- Pick Saved Team --</option>
-              </select>
-              <input type="text" id="teamAName" placeholder="Team 1 Name" required />
-              <input type="url" id="teamAPfp" placeholder="Team 1 Logo/PFP URL" />
-              <label>Score</label>
-              <input type="number" id="teamAScore" value="0" min="0" />
-            </div>
-
-            <!-- Team B -->
-            <div class="team-box">
-              <label>Team 2 (Opponent / Right)</label>
-              <select id="teamBSelect" class="team-preset-dropdown">
-                <option value="">-- Pick Saved Team --</option>
-              </select>
-              <input type="text" id="teamBName" placeholder="Team 2 Name" required />
-              <input type="url" id="teamBPfp" placeholder="Team 2 Logo/PFP URL" />
-              <label>Score</label>
-              <input type="number" id="teamBScore" value="0" min="0" />
-            </div>
-          </div>
-
-          <!-- Gimmick Assignment -->
-          <div class="gimmick-panel">
-            <h4>Active Round Gimmick / Modifier</h4>
-            <div class="form-group">
-              <label>Which Team Has the Gimmick?</label>
-              <select id="gimmickTarget">
-                <option value="none">No Active Gimmick</option>
-                <option value="teamA">Team 1 (Left)</option>
-                <option value="teamB">Team 2 (Right)</option>
-                <option value="both">Both Teams</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label>Gimmick Title</label>
-              <input type="text" id="gimmickTitle" placeholder="e.g. Pistols Only / Inverted Controls" />
-            </div>
-            <div class="form-group">
-              <label>Gimmick Rule Description</label>
-              <textarea id="gimmickDesc" rows="2" placeholder="Explain the restriction or rule for this game..."></textarea>
-            </div>
-          </div>
-
-          <button type="submit" class="btn btn-primary btn-full">Push Live to Stream Overlay</button>
-        </form>
-      </section>
-
-      <!-- Right Column: Pre-Tournament Roster & Round Presets -->
-      <div class="right-column">
-        <section class="card">
-          <h3>Pre-Load Teams & Gimmick Rounds</h3>
-          <div class="tabs">
-            <button class="tab-btn active" data-tab="teamsTab">Add Team</button>
-            <button class="tab-btn" data-tab="roundsTab">Add Round/Gimmick</button>
-          </div>
-
-          <!-- Tab 1: Add Team Preset -->
-          <form id="addTeamForm" class="tab-content active">
-            <div class="form-group">
-              <label>Team Name</label>
-              <input type="text" id="presetTeamName" placeholder="e.g. Crimson Vipers" required />
-            </div>
-            <div class="form-group">
-              <label>Team Avatar / PFP Image URL</label>
-              <input type="url" id="presetTeamPfp" placeholder="https://..." required />
-            </div>
-            <button type="submit" class="btn btn-accent btn-full">Save Team Preset</button>
-          </form>
-
-          <!-- Tab 2: Add Round & Gimmick Preset -->
-          <form id="addRoundForm" class="tab-content hidden">
-            <div class="form-group">
-              <label>Round Label</label>
-              <input type="text" id="presetRoundName" placeholder="e.g. Round 2 - Payload" required />
-            </div>
-            <div class="form-group">
-              <label>Default Gimmick Title</label>
-              <input type="text" id="presetGimmickTitle" placeholder="e.g. No Ultimate Abilities" required />
-            </div>
-            <div class="form-group">
-              <label>Gimmick Rules</label>
-              <textarea id="presetGimmickDesc" rows="2" placeholder="Rule details..."></textarea>
-            </div>
-            <button type="submit" class="btn btn-accent btn-full">Save Round Preset</button>
-          </form>
-        </section>
-
-        <!-- Persistent Donation Feed -->
-        <section class="card">
-          <div class="card-header">
-            <h3>Donation History</h3>
-            <span class="badge">Persistent DB</span>
-          </div>
-          <div id="donationList" class="donation-feed">
-            <p class="muted">Waiting for donations...</p>
-          </div>
-        </section>
+        </div>
       </div>
-    </div>
+    </section>
   </main>
 
-  <!-- Firebase SDKs (Compat for simple static hosting) -->
+  <!-- Centered Footer -->
+  <footer class="site-footer subfont">
+    <span>Powered by</span>
+    <img src="./tgglogo.svg" alt="TGG Logo" class="footer-logo" />
+  </footer>
+
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
