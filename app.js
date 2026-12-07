@@ -2,27 +2,26 @@
 // 1. CONFIGURATION
 // ==========================================
 const firebaseConfig = {
-    apiKey: "AIzaSyD1qmVr4DNOK7GVSlqIIAgwtx-IMsmHVjc",
-    authDomain: "mega-charity.firebaseapp.com",
-    databaseURL: "https://mega-charity-default-rtdb.firebaseio.com",
-    projectId: "mega-charity",
-    storageBucket: "mega-charity.firebasestorage.app",
-    messagingSenderId: "832096564185",
-    appId: "1:832096564185:web:ba62662ada19f6e0569fc8"
-  };
+  apiKey: "AIzaSyD1qmVr4DNOK7GVSlqIIAgwtx-IMsmHVjc",
+  authDomain: "mega-charity.firebaseapp.com",
+  databaseURL: "https://mega-charity-default-rtdb.firebaseio.com",
+  projectId: "mega-charity",
+  storageBucket: "mega-charity.firebasestorage.app",
+  messagingSenderId: "832096564185",
+  appId: "1:832096564185:web:ba62662ada19f6e0569fc8"
+};
 
 const DISCORD_CONFIG = {
   clientId: "1577793539985776753",
   redirectUri: window.location.origin + window.location.pathname
 };
 
-// Initialize Firebase
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.database();
 
 // ==========================================
-// 2. THEME TOGGLE (Icon Only, No Emoji)
+// 2. THEME TOGGLE (Icon Only)
 // ==========================================
 const themeToggle = document.getElementById("themeToggle");
 const themeIcon = document.getElementById("themeIcon");
@@ -33,40 +32,123 @@ function applyTheme(theme) {
   localStorage.setItem("hubTheme", theme);
   if (themeIcon) {
     themeIcon.innerHTML = theme === "dark"
-      ? `<circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>`
-      : `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>`;
+      ? "<circle cx=\"12\" cy=\"12\" r=\"5\"></circle><line x1=\"12\" y1=\"1\" x2=\"12\" y2=\"3\"></line><line x1=\"12\" y1=\"21\" x2=\"12\" y2=\"23\"></line><line x1=\"4.22\" y1=\"4.22\" x2=\"5.64\" y2=\"5.64\"></line><line x1=\"18.36\" y1=\"18.36\" x2=\"19.78\" y2=\"19.78\"></line><line x1=\"1\" y1=\"12\" x2=\"3\" y2=\"12\"></line><line x1=\"21\" y1=\"12\" x2=\"23\" y2=\"12\"></line><line x1=\"4.22\" y1=\"19.78\" x2=\"5.64\" y2=\"18.36\"></line><line x1=\"18.36\" y1=\"5.64\" x2=\"19.78\" y2=\"4.22\"></line>"
+      : "<path d=\"M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z\"></path>";
   }
 }
 
 applyTheme(savedTheme);
 
-themeToggle.addEventListener("click", () => {
+themeToggle.addEventListener("click", function () {
   const current = document.documentElement.getAttribute("data-theme");
   applyTheme(current === "dark" ? "light" : "dark");
 });
 
 // ==========================================
-// 3. SERVERLESS DISCORD OAUTH2 + ALLOWLIST
+// 3. MODAL HELPERS (Edit Team & Confirm)
+// ==========================================
+let confirmCallback = null;
+let cancelCallback = null;
+
+function openConfirmModal(title, message, onConfirm, onCancel) {
+  document.getElementById("confirmModalTitle").textContent = title;
+  document.getElementById("confirmModalMessage").textContent = message;
+  confirmCallback = onConfirm || null;
+  cancelCallback = onCancel || null;
+  document.getElementById("confirmModal").classList.remove("hidden");
+}
+
+function hideConfirmModalOnly() {
+  confirmCallback = null;
+  cancelCallback = null;
+  document.getElementById("confirmModal").classList.add("hidden");
+}
+
+document.getElementById("confirmModalNo").addEventListener("click", async function () {
+  const onCancel = cancelCallback;
+  hideConfirmModalOnly();
+  if (typeof onCancel === "function") {
+    await onCancel();
+  }
+});
+
+document.getElementById("confirmModalYes").addEventListener("click", async function () {
+  const onConfirm = confirmCallback;
+  hideConfirmModalOnly();
+  if (typeof onConfirm === "function") {
+    await onConfirm();
+  }
+});
+
+function openEditTeamModal(id) {
+  const team = savedTeams[id];
+  if (!team) return;
+  document.getElementById("modalTeamId").value = id;
+  document.getElementById("modalTeamName").value = team.name || "";
+  document.getElementById("modalTeamPfp").value = team.pfp || "";
+  document.getElementById("editTeamModal").classList.remove("hidden");
+}
+
+function closeEditTeamModal() {
+  document.getElementById("editTeamModal").classList.add("hidden");
+  document.getElementById("editTeamModalForm").reset();
+}
+
+document.getElementById("closeEditTeamModal").addEventListener("click", closeEditTeamModal);
+document.getElementById("cancelEditTeamModal").addEventListener("click", closeEditTeamModal);
+
+document.getElementById("editTeamModalForm").addEventListener("submit", async function (e) {
+  e.preventDefault();
+  const id = document.getElementById("modalTeamId").value;
+  const name = document.getElementById("modalTeamName").value.trim();
+  const pfp = document.getElementById("modalTeamPfp").value.trim();
+  if (!id || !name) return;
+
+  await db.ref("presets/teams/" + id).update({ name: name, pfp: pfp });
+  closeEditTeamModal();
+});
+
+// Admin Checkbox Info Icon (Hover + Click)
+const adminInfoBtn = document.getElementById("adminInfoBtn");
+const adminInfoTooltip = document.getElementById("adminInfoTooltip");
+
+adminInfoBtn.addEventListener("mouseenter", function () {
+  adminInfoTooltip.classList.remove("hidden");
+});
+adminInfoBtn.addEventListener("mouseleave", function () {
+  adminInfoTooltip.classList.add("hidden");
+});
+adminInfoBtn.addEventListener("click", function (e) {
+  e.stopPropagation();
+  adminInfoTooltip.classList.toggle("hidden");
+});
+document.addEventListener("click", function () {
+  adminInfoTooltip.classList.add("hidden");
+});
+
+// ==========================================
+// 4. DISCORD OAUTH2 + ALLOWLIST AUTH
 // ==========================================
 let currentDiscordUser = null;
 let currentUserIsAdmin = false;
 let accessUsersMap = {};
 let latestDonationsMap = {};
+let latestCharityData = null;
 const seenDonationIds = new Set();
 let initialDonationsLoaded = false;
 
 function getDiscordAvatarUrl(user) {
   if (user && user.avatar) {
-    return `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=128`;
+    return "https://cdn.discordapp.com/avatars/" + user.id + "/" + user.avatar + ".png?size=128";
   }
   const index = user && user.discriminator ? Number(user.discriminator) % 5 : 0;
-  return `https://cdn.discordapp.com/embed/avatars/${index}.png`;
+  return "https://cdn.discordapp.com/embed/avatars/" + index + ".png";
 }
 
 function startDiscordLogin() {
   const scope = encodeURIComponent("identify");
   const redirect = encodeURIComponent(DISCORD_CONFIG.redirectUri);
-  window.location.href = `https://discord.com/api/oauth2/authorize?client_id=${DISCORD_CONFIG.clientId}&redirect_uri=${redirect}&response_type=token&scope=${scope}`;
+  window.location.href = "https://discord.com/api/oauth2/authorize?client_id=" + DISCORD_CONFIG.clientId + "&redirect_uri=" + redirect + "&response_type=token&scope=" + scope;
 }
 
 document.getElementById("discordLoginBtn").addEventListener("click", startDiscordLogin);
@@ -87,14 +169,14 @@ async function checkDiscordAuth() {
 
   try {
     const res = await fetch("https://discord.com/api/users/@me", {
-      headers: { Authorization: `Bearer ${accessToken}` }
+      headers: { Authorization: "Bearer " + accessToken }
     });
     if (!res.ok) throw new Error("Discord token expired or invalid");
     const user = await res.json();
 
     await auth.signInAnonymously();
 
-    const allowSnap = await db.ref(`config/allowedDiscordIds/${user.id}`).once("value");
+    const allowSnap = await db.ref("config/allowedDiscordIds/" + user.id).once("value");
     const entry = allowSnap.val();
     const isAllowed = entry === true || (typeof entry === "object" && entry !== null);
 
@@ -102,7 +184,7 @@ async function checkDiscordAuth() {
       await auth.signOut();
       sessionStorage.removeItem("discord_token");
       const errEl = document.getElementById("authError");
-      errEl.textContent = `Access Denied: Discord user ${user.username} (${user.id}) is not authorized.`;
+      errEl.textContent = "Access Denied: Discord user " + user.username + " (" + user.id + ") is not authorized.";
       errEl.classList.remove("hidden");
       return;
     }
@@ -110,17 +192,16 @@ async function checkDiscordAuth() {
     const avatarUrl = getDiscordAvatarUrl(user);
     const existingAdmin = typeof entry === "object" && entry !== null ? Boolean(entry.admin) : false;
 
-    // Save/update user's Discord username & PFP URL under their UID
-    await db.ref(`config/allowedDiscordIds/${user.id}`).update({
+    await db.ref("config/allowedDiscordIds/" + user.id).update({
       username: user.username,
-      avatarUrl,
+      avatarUrl: avatarUrl,
       admin: existingAdmin
     });
 
     currentDiscordUser = {
       id: user.id,
       username: user.username,
-      avatarUrl,
+      avatarUrl: avatarUrl,
       admin: existingAdmin
     };
     currentUserIsAdmin = existingAdmin;
@@ -139,31 +220,30 @@ async function checkDiscordAuth() {
 
 function renderNavbarUser(user) {
   const authContainer = document.getElementById("authContainer");
-  authContainer.innerHTML = `
-    <button id="userProfileTrigger" type="button" class="user-trigger">
-      <img src="${escapeHtml(user.avatarUrl)}" alt="${escapeHtml(user.username)}" class="user-avatar" />
-      <span>Hi, ${escapeHtml(user.username)}</span>
-    </button>
-    <div id="userProfilePopover" class="user-popover hidden">
-      <div class="subfont popover-uid">Discord UID: ${escapeHtml(user.id)}</div>
-      <button id="logoutBtn" type="button" class="btn btn-outline btn-full">Logout</button>
-    </div>
-  `;
+  authContainer.innerHTML =
+    "<button id=\"userProfileTrigger\" type=\"button\" class=\"user-trigger\">" +
+      "<img src=\"" + escapeHtml(user.avatarUrl) + "\" alt=\"" + escapeHtml(user.username) + "\" class=\"user-avatar\" />" +
+      "<span>Hi, " + escapeHtml(user.username) + "</span>" +
+    "</button>" +
+    "<div id=\"userProfilePopover\" class=\"user-popover hidden\">" +
+      "<div class=\"subfont popover-uid\">Discord UID: " + escapeHtml(user.id) + "</div>" +
+      "<button id=\"logoutBtn\" type=\"button\" class=\"btn btn-outline btn-full\">Logout</button>" +
+    "</div>";
 
   const trigger = document.getElementById("userProfileTrigger");
   const popover = document.getElementById("userProfilePopover");
 
-  trigger.addEventListener("click", (e) => {
+  trigger.addEventListener("click", function (e) {
     e.stopPropagation();
     popover.classList.toggle("hidden");
   });
 
-  document.addEventListener("click", () => {
+  document.addEventListener("click", function () {
     popover.classList.add("hidden");
   });
 
-  document.getElementById("logoutBtn").addEventListener("click", async () => {
-    await db.ref(`presence/${user.id}`).remove();
+  document.getElementById("logoutBtn").addEventListener("click", async function () {
+    await db.ref("presence/" + user.id).remove();
     await auth.signOut();
     sessionStorage.removeItem("discord_token");
     window.location.reload();
@@ -171,13 +251,13 @@ function renderNavbarUser(user) {
 }
 
 // ==========================================
-// 4. REALTIME PRESENCE
+// 5. PRESENCE (Hidden if Only "Just You")
 // ==========================================
 function setupPresence(user) {
-  const myPresenceRef = db.ref(`presence/${user.id}`);
+  const myPresenceRef = db.ref("presence/" + user.id);
   const connectedRef = db.ref(".info/connected");
 
-  connectedRef.on("value", (snap) => {
+  connectedRef.on("value", function (snap) {
     if (snap.val() === true) {
       myPresenceRef.onDisconnect().remove();
       myPresenceRef.set({
@@ -189,109 +269,177 @@ function setupPresence(user) {
     }
   });
 
-  db.ref("presence").on("value", (snap) => {
+  db.ref("presence").on("value", function (snap) {
     const val = snap.val() || {};
-    const listEl = document.getElementById("presenceList");
-    const others = Object.values(val).filter((p) => p && p.id !== user.id);
+    const barEl = document.getElementById("presenceBar");
+    const chipsEl = document.getElementById("presenceChips");
+    const others = Object.values(val).filter(function (p) {
+      return p && p.id !== user.id;
+    });
 
     if (!others.length) {
-      listEl.innerHTML = `
-        <span class="subfont presence-label">Active Now:</span>
-        <span class="subfont muted">Just you</span>
-      `;
+      barEl.classList.add("hidden");
+      chipsEl.innerHTML = "";
       return;
     }
 
-    listEl.innerHTML = `
-      <span class="subfont presence-label">Active Now:</span>
-      ${others.map((p) => `
-        <span class="presence-chip subfont">
-          <img src="${escapeHtml(p.avatarUrl || "")}" alt="${escapeHtml(p.username || "")}" />
-          <span>${escapeHtml(p.username || p.id)}</span>
-        </span>
-      `).join("")}
-    `;
+    barEl.classList.remove("hidden");
+    chipsEl.innerHTML = others.map(function (p) {
+      return "<span class=\"presence-chip subfont\">" +
+        (p.avatarUrl ? "<img src=\"" + escapeHtml(p.avatarUrl) + "\" alt=\"" + escapeHtml(p.username || "") + "\" />" : "") +
+        "<span>" + escapeHtml(p.username || p.id) + "</span>" +
+      "</span>";
+    }).join("");
   });
 }
 
 // ==========================================
-// 5. RELATIVE TIMESTAMPS & DONATION FEED
+// 6. FORMATTING, DONATION MATCH & TIMESTAMPS
 // ==========================================
 function formatRelativeTime(isoOrMs) {
   const timeMs = typeof isoOrMs === "number" ? isoOrMs : Date.parse(isoOrMs);
-  if (!timeMs || Number.isNaN(timeMs)) return "just now";
+  if (!timeMs || Number.isNaN(timeMs)) return "now";
   const diffSec = Math.max(0, Math.floor((Date.now() - timeMs) / 1000));
   if (diffSec < 30) return "now";
-  if (diffSec < 60) return `${diffSec} seconds ago`;
+  if (diffSec < 60) return diffSec + " seconds ago";
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin === 1) return "1 minute ago";
-  if (diffMin < 60) return `${diffMin} minutes ago`;
+  if (diffMin < 60) return diffMin + " minutes ago";
   const diffHr = Math.floor(diffMin / 60);
   if (diffHr === 1) return "1 hour ago";
-  if (diffHr < 24) return `${diffHr} hours ago`;
+  if (diffHr < 24) return diffHr + " hours ago";
   const diffDay = Math.floor(diffHr / 24);
-  return diffDay === 1 ? "1 day ago" : `${diffDay} days ago`;
+  return diffDay === 1 ? "1 day ago" : diffDay + " days ago";
 }
 
-function renderDonations(val, newlyArrivedIds = new Set()) {
+function formatRemainingDuration(endsAtMs) {
+  const remainingSec = Math.max(0, Math.floor((endsAtMs - Date.now()) / 1000));
+  const mins = Math.floor(remainingSec / 60);
+  const secs = remainingSec % 60;
+  return mins + "m " + String(secs).padStart(2, "0") + "s";
+}
+
+function renderGimmickDescriptionHtml(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) return "";
+  const lines = text.split(/\r?\n/).map(function (l) {
+    return l.trim();
+  }).filter(Boolean);
+  const isBulletList = lines.some(function (l) {
+    return /^[-*•]\s+/.test(l);
+  });
+
+  if (!isBulletList) {
+    return "<p>" + escapeHtml(text).replace(/\r?\n/g, "<br>") + "</p>";
+  }
+
+  return "<ul>" + lines.map(function (line) {
+    const cleaned = line.replace(/^[-*•]\s+/, "");
+    return "<li>" + escapeHtml(cleaned) + "</li>";
+  }).join("") + "</ul>";
+}
+
+function renderCharityAndMatches(charity) {
+  if (!charity) return;
+  latestCharityData = charity;
+
+  const raised = Number(charity.raised || 0);
+  const goal = Math.max(1, Number(charity.goal || 1));
+  const pct = Math.min(100, (raised / goal) * 100);
+
+  document.getElementById("campaignTitle").textContent = charity.title || "Charity Tournament";
+  document.getElementById("raisedAmount").textContent = "$" + raised.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  document.getElementById("goalAmount").textContent = "/ $" + goal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " Goal";
+  document.getElementById("charityProgressBar").style.width = pct + "%";
+
+  const segmentsEl = document.getElementById("dashMatchSegments");
+  const matches = Array.isArray(charity.matchEvents) ? charity.matchEvents : Object.values(charity.matchEvents || {});
+  segmentsEl.innerHTML = matches.map(function (seg) {
+    const startPct = Math.max(0, Math.min(100, (Number(seg.startAmount || 0) / goal) * 100));
+    const endPct = Math.max(startPct, Math.min(100, (Number(seg.endAmount || seg.startAmount || 0) / goal) * 100));
+    const widthPct = Math.max(1.5, endPct - startPct);
+    return "<div class=\"match-segment-mark\" style=\"left: " + startPct + "%; width: " + widthPct + "%;\"></div>";
+  }).join("");
+
+  const bannerEl = document.getElementById("dashActiveMatchBanner");
+  const textEl = document.getElementById("dashActiveMatchText");
+  const activeMatch = charity.activeMatch;
+  if (activeMatch && Number(activeMatch.endsAt || 0) > Date.now()) {
+    const mult = Number(activeMatch.multiplier || 2);
+    const timerStr = formatRemainingDuration(Number(activeMatch.endsAt));
+    textEl.textContent = mult + "x Donation Matching is Active for " + timerStr;
+    bannerEl.classList.remove("hidden");
+  } else {
+    bannerEl.classList.add("hidden");
+  }
+}
+
+function renderDonations(val, newlyArrivedIds, animateRows) {
+  const newSet = newlyArrivedIds || new Set();
+  const shouldAnimate = animateRows !== false;
   const listEl = document.getElementById("donationList");
   const badgeEl = document.getElementById("donationCountBadge");
 
-  if (!val) {
+  if (!val || !Object.keys(val).length) {
     badgeEl.textContent = "0";
-    listEl.innerHTML = `<p class="muted subfont">No donations recorded yet.</p>`;
+    listEl.innerHTML = "<p class=\"muted subfont\">No donations recorded yet.</p>";
     return;
   }
 
-  const items = Object.values(val).sort((a, b) => Date.parse(b.completedAt || 0) - Date.parse(a.completedAt || 0));
+  const items = Object.values(val).sort(function (a, b) {
+    return Date.parse(b.completedAt || 0) - Date.parse(a.completedAt || 0);
+  });
   badgeEl.textContent = String(items.length);
 
-  listEl.innerHTML = items.map((d) => {
-    const isNew = newlyArrivedIds.has(d.id);
-    return `
-      <div class="donation-item ${isNew ? "is-new" : ""}">
-        <div class="donation-top">
-          <span>${escapeHtml(d.donorName || "Anonymous")}</span>
-          <span class="donation-amount">$${Number(d.amount || 0).toFixed(2)}</span>
-        </div>
-        <div class="donation-meta subfont">
-          <span class="donation-comment">${d.comment ? escapeHtml(d.comment) : "No message"}</span>
-          <span class="donation-time">${escapeHtml(formatRelativeTime(d.completedAt))}</span>
-        </div>
-      </div>
-    `;
+  listEl.innerHTML = items.map(function (d) {
+    const isNew = newSet.has(d.id);
+    const rowClasses = ["donation-item"];
+    if (shouldAnimate) rowClasses.push("is-enter");
+    if (isNew) rowClasses.push("is-new");
+
+    const matchMultiplier = Number(d.matchMultiplier || 0);
+    const matchBadgeHtml = matchMultiplier > 0
+      ? "<span class=\"match-chip subfont\">" + escapeHtml(String(matchMultiplier)) + "x Donation Match</span>"
+      : "";
+
+    return "<div class=\"" + rowClasses.join(" ") + "\">" +
+      "<div class=\"donation-top\">" +
+        "<div class=\"donation-donor-group\">" +
+          "<span>" + escapeHtml(d.donorName || "Anonymous") + "</span>" +
+          matchBadgeHtml +
+        "</div>" +
+        "<span class=\"donation-amount\">$" + Number(d.amount || 0).toFixed(2) + "</span>" +
+      "</div>" +
+      "<div class=\"donation-meta subfont\">" +
+        "<span class=\"donation-comment\">" + (d.comment ? escapeHtml(d.comment) : "No message") + "</span>" +
+        "<span class=\"donation-time\">" + escapeHtml(formatRelativeTime(d.completedAt)) + "</span>" +
+      "</div>" +
+    "</div>";
   }).join("");
 }
 
-// Refresh relative donation timestamps every 15 seconds
-setInterval(() => {
+// Refresh every 30 seconds without playing fade animations
+setInterval(function () {
   if (Object.keys(latestDonationsMap).length > 0) {
-    renderDonations(latestDonationsMap, new Set());
+    renderDonations(latestDonationsMap, new Set(), false);
   }
-}, 15000);
+  if (latestCharityData) {
+    renderCharityAndMatches(latestCharityData);
+  }
+}, 30000);
 
 // ==========================================
-// 6. REALTIME DATABASE SYNC & CONTROLS
+// 7. REALTIME DATABASE SYNC & CONTROLS
 // ==========================================
 let savedTeams = {};
 let savedRounds = {};
 
 function initDashboardListeners() {
-  // Charity Totals
-  db.ref("publicState/charity").on("value", (snap) => {
-    const data = snap.val();
-    if (!data) return;
-    document.getElementById("campaignTitle").textContent = data.title || "Charity Tournament";
-    const raised = Number(data.raised || 0);
-    const goal = Number(data.goal || 1);
-    document.getElementById("raisedAmount").textContent = `$${raised.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    document.getElementById("goalAmount").textContent = `/ $${goal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Goal`;
-    const pct = Math.min(100, (raised / goal) * 100);
-    document.getElementById("charityProgressBar").style.width = `${pct}%`;
+  db.ref("publicState/charity").on("value", function (snap) {
+    renderCharityAndMatches(snap.val());
   });
 
-  // Tiltify Lookup Status
-  db.ref("config/tiltifyLookup").on("value", (snap) => {
+  db.ref("config/tiltifyLookup").on("value", function (snap) {
     const cfg = snap.val();
     if (!cfg) return;
     document.getElementById("tiltifyEntityType").value = cfg.entityType || "user";
@@ -300,20 +448,20 @@ function initDashboardListeners() {
 
     const statusEl = document.getElementById("tiltifyStatus");
     if (cfg.status === "connected") {
-      statusEl.textContent = `Connected: "${cfg.resolvedName}" (Campaign ID: ${cfg.campaignId})`;
+      statusEl.textContent = "Connected: \"" + cfg.resolvedName + "\" (Campaign ID: " + cfg.campaignId + ")";
     } else if (cfg.status === "error") {
-      statusEl.textContent = `Lookup Error: ${cfg.errorMessage || "Could not find campaign."}`;
+      statusEl.textContent = "Lookup Error: " + (cfg.errorMessage || "Could not find campaign.");
     } else if (cfg.status === "pending") {
-      statusEl.textContent = "Lookup queued — waiting for overlay widget to resolve campaign ID...";
+      statusEl.textContent = "Lookup queued — waiting for overlay widget to sync campaign...";
     }
   });
 
-  // Live Match State -> Update Dashboard View & Control Form
-  db.ref("publicState/match").on("value", (snap) => {
+  db.ref("publicState/match").on("value", function (snap) {
     const m = snap.val();
     if (!m) return;
 
     document.getElementById("currentRoundInput").value = m.round || "";
+    document.getElementById("bestOfInput").value = m.bestOf ?? 3;
     document.getElementById("teamAName").value = m.teamA?.name || "";
     document.getElementById("teamAPfp").value = m.teamA?.pfp || "";
     document.getElementById("teamAScore").value = m.teamA?.score ?? 0;
@@ -327,47 +475,50 @@ function initDashboardListeners() {
     renderDashboardMatch(m);
   });
 
-  // Team Presets
-  db.ref("presets/teams").on("value", (snap) => {
+  db.ref("presets/teams").on("value", function (snap) {
     savedTeams = snap.val() || {};
-    const optionsHtml = `<option value="">-- Pick Saved Team --</option>` +
-      Object.entries(savedTeams).map(([id, t]) => `<option value="${id}">${escapeHtml(t.name)}</option>`).join("");
+    const optionsHtml = "<option value=\"\">-- Pick Saved Team --</option>" +
+      Object.entries(savedTeams).map(function (pair) {
+        return "<option value=\"" + escapeHtml(pair[0]) + "\">" + escapeHtml(pair[1].name) + "</option>";
+      }).join("");
     document.getElementById("teamASelect").innerHTML = optionsHtml;
     document.getElementById("teamBSelect").innerHTML = optionsHtml;
     renderSavedTeamsList();
   });
 
-  // Round/Gimmick Presets
-  db.ref("presets/rounds").on("value", (snap) => {
+  db.ref("presets/rounds").on("value", function (snap) {
     savedRounds = snap.val() || {};
     const roundSel = document.getElementById("roundPresetSelect");
-    roundSel.innerHTML = `<option value="">-- Custom / Manual Entry --</option>` +
-      Object.entries(savedRounds).map(([id, r]) => `<option value="${id}">${escapeHtml(r.roundName)} (${escapeHtml(r.gimmickTitle)})</option>`).join("");
+    roundSel.innerHTML = "<option value=\"\">-- Custom / Manual Entry --</option>" +
+      Object.entries(savedRounds).map(function (pair) {
+        return "<option value=\"" + escapeHtml(pair[0]) + "\">" + escapeHtml(pair[1].roundName) + " (Best of " + escapeHtml(String(pair[1].bestOf ?? 3)) + ")</option>";
+      }).join("");
     renderSavedRoundsList();
   });
 
-  // Persistent Donations + 5s Highlight on New Arrivals
-  db.ref("donations").limitToLast(50).on("value", (snap) => {
+  db.ref("donations").on("value", function (snap) {
     const val = snap.val() || {};
     latestDonationsMap = val;
     const newlyArrived = new Set();
 
     if (initialDonationsLoaded) {
-      Object.keys(val).forEach((id) => {
+      Object.keys(val).forEach(function (id) {
         if (!seenDonationIds.has(id)) {
           newlyArrived.add(id);
         }
       });
     }
 
-    Object.keys(val).forEach((id) => seenDonationIds.add(id));
+    seenDonationIds.clear();
+    Object.keys(val).forEach(function (id) {
+      seenDonationIds.add(id);
+    });
     initialDonationsLoaded = true;
 
-    renderDonations(val, newlyArrived);
+    renderDonations(val, newlyArrived, true);
   });
 
-  // Discord Access List & Admin Role Sync
-  db.ref("config/allowedDiscordIds").on("value", (snap) => {
+  db.ref("config/allowedDiscordIds").on("value", function (snap) {
     accessUsersMap = snap.val() || {};
     if (currentDiscordUser && accessUsersMap[currentDiscordUser.id]) {
       const me = accessUsersMap[currentDiscordUser.id];
@@ -380,13 +531,26 @@ function initDashboardListeners() {
 function renderDashboardMatch(m) {
   const tA = m.teamA || {};
   const tB = m.teamB || {};
-  const gimmick = m.gimmick || { target: "none" };
+  const bestOf = Math.max(1, Number(m.bestOf || 3));
+  const winsNeeded = Math.ceil(bestOf / 2);
+  const scoreA = Number(tA.score ?? 0);
+  const scoreB = Number(tB.score ?? 0);
+  const roundLabel = m.round || "Current Matchup";
 
-  document.getElementById("dashRoundTitle").textContent = m.round || "Current Matchup";
+  document.getElementById("dashRoundTitle").textContent = roundLabel + " · Best of " + bestOf;
   document.getElementById("dashTeamAName").textContent = tA.name || "Team 1";
-  document.getElementById("dashTeamAScore").textContent = tA.score ?? 0;
+  document.getElementById("dashTeamAScore").textContent = String(scoreA);
   document.getElementById("dashTeamBName").textContent = tB.name || "Team 2";
-  document.getElementById("dashTeamBScore").textContent = tB.score ?? 0;
+  document.getElementById("dashTeamBScore").textContent = String(scoreB);
+
+  const winnerBanner = document.getElementById("dashWinnerBanner");
+  if (scoreA >= winsNeeded || scoreB >= winsNeeded) {
+    const winnerName = scoreA >= winsNeeded ? (tA.name || "Team 1") : (tB.name || "Team 2");
+    winnerBanner.textContent = winnerName + " wins (" + roundLabel + " · Best of " + bestOf + ")!";
+    winnerBanner.classList.remove("hidden");
+  } else {
+    winnerBanner.classList.add("hidden");
+  }
 
   const pfpA = document.getElementById("dashTeamAPfp");
   if (tA.pfp) {
@@ -404,6 +568,7 @@ function renderDashboardMatch(m) {
     pfpB.classList.add("hidden");
   }
 
+  const gimmick = m.gimmick || { target: "none" };
   const cardA = document.getElementById("dashTeamACard");
   const cardB = document.getElementById("dashTeamBCard");
   const tagA = document.getElementById("dashTeamAGimmickTag");
@@ -423,7 +588,7 @@ function renderDashboardMatch(m) {
     gimmickBox.classList.remove("hidden");
     statusBadge.textContent = "Gimmick Active";
     document.getElementById("dashGimmickTitle").textContent = gimmick.title;
-    document.getElementById("dashGimmickDesc").textContent = gimmick.description || "";
+    document.getElementById("dashGimmickDesc").innerHTML = renderGimmickDescriptionHtml(gimmick.description);
 
     if (gimmick.target === "teamA") {
       cardA.classList.add("has-gimmick");
@@ -447,106 +612,120 @@ function renderSavedTeamsList() {
   const container = document.getElementById("savedTeamsList");
   const entries = Object.entries(savedTeams);
   if (!entries.length) {
-    container.innerHTML = `<p class="muted subfont">No saved teams yet.</p>`;
+    container.innerHTML = "<p class=\"muted subfont\">No saved teams yet.</p>";
     return;
   }
-  container.innerHTML = entries.map(([id, t]) => `
-    <div class="manager-item">
-      <span>${escapeHtml(t.name)}</span>
-      <div class="item-actions">
-        <button type="button" class="btn btn-outline btn-sm" onclick="editTeamPreset('${escapeHtml(id)}')">Edit</button>
-        <button type="button" class="btn btn-danger-sm" onclick="deleteTeamPreset('${escapeHtml(id)}')">Remove</button>
-      </div>
-    </div>
-  `).join("");
+  container.innerHTML = entries.map(function (pair) {
+    const id = pair[0];
+    const t = pair[1];
+    return "<div class=\"manager-item\">" +
+      "<span>" + escapeHtml(t.name) + "</span>" +
+      "<div class=\"item-actions\">" +
+        "<button type=\"button\" class=\"btn btn-outline btn-sm edit-team-btn\" data-team-id=\"" + escapeHtml(id) + "\">Edit</button>" +
+        "<button type=\"button\" class=\"btn btn-danger-sm remove-team-btn\" data-team-id=\"" + escapeHtml(id) + "\">Remove</button>" +
+      "</div>" +
+    "</div>";
+  }).join("");
+
+  container.querySelectorAll(".edit-team-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      openEditTeamModal(btn.dataset.teamId);
+    });
+  });
+
+  container.querySelectorAll(".remove-team-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const id = btn.dataset.teamId;
+      const teamName = savedTeams[id]?.name || "this team";
+      openConfirmModal(
+        "Remove Team",
+        "Are you sure you want to remove \"" + teamName + "\"?",
+        async function () {
+          await db.ref("presets/teams/" + id).remove();
+        }
+      );
+    });
+  });
 }
 
 function renderSavedRoundsList() {
   const container = document.getElementById("savedRoundsList");
   const entries = Object.entries(savedRounds);
   if (!entries.length) {
-    container.innerHTML = `<p class="muted subfont">No saved rounds yet.</p>`;
+    container.innerHTML = "<p class=\"muted subfont\">No saved rounds yet.</p>";
     return;
   }
-  container.innerHTML = entries.map(([id, r]) => `
-    <div class="manager-item">
-      <span>${escapeHtml(r.roundName)} — ${escapeHtml(r.gimmickTitle)}</span>
-      <div class="item-actions">
-        <button type="button" class="btn btn-outline btn-sm" onclick="editRoundPreset('${escapeHtml(id)}')">Edit</button>
-        <button type="button" class="btn btn-danger-sm" onclick="deleteRoundPreset('${escapeHtml(id)}')">Remove</button>
-      </div>
-    </div>
-  `).join("");
+  container.innerHTML = entries.map(function (pair) {
+    const id = pair[0];
+    const r = pair[1];
+    return "<div class=\"manager-item\">" +
+      "<span>" + escapeHtml(r.roundName) + " (BO" + escapeHtml(String(r.bestOf ?? 3)) + ") - " + escapeHtml(r.gimmickTitle) + "</span>" +
+      "<div class=\"item-actions\">" +
+        "<button type=\"button\" class=\"btn btn-danger-sm remove-round-btn\" data-round-id=\"" + escapeHtml(id) + "\">Remove</button>" +
+      "</div>" +
+    "</div>";
+  }).join("");
+
+  container.querySelectorAll(".remove-round-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const id = btn.dataset.roundId;
+      openConfirmModal(
+        "Remove Round Preset",
+        "Are you sure you want to remove this round/gimmick preset?",
+        async function () {
+          await db.ref("presets/rounds/" + id).remove();
+        }
+      );
+    });
+  });
 }
 
 function renderAccessList() {
   const container = document.getElementById("accessListContainer");
   const entries = Object.entries(accessUsersMap);
   if (!entries.length) {
-    container.innerHTML = `<p class="muted subfont">No users listed.</p>`;
+    container.innerHTML = "<p class=\"muted subfont\">No users listed.</p>";
     return;
   }
 
-  container.innerHTML = entries.map(([uid, rawVal]) => {
+  container.innerHTML = entries.map(function (pair) {
+    const uid = pair[0];
+    const rawVal = pair[1];
     const data = typeof rawVal === "object" && rawVal !== null ? rawVal : { username: uid, admin: false };
     const isTargetAdmin = Boolean(data.admin);
-    const labelName = data.username ? `${data.username} (${uid})` : uid;
+    const displayName = data.username && data.username !== uid ? data.username + " (" + uid + ")" : uid;
     const canRemove = currentUserIsAdmin && !isTargetAdmin && uid !== currentDiscordUser?.id;
 
-    return `
-      <div class="access-item">
-        <div class="subfont">
-          <strong>${escapeHtml(labelName)}</strong>
-          ${isTargetAdmin ? `<span class="badge badge-primary">Admin</span>` : `<span class="badge">Member</span>`}
-        </div>
-        ${canRemove
-          ? `<button type="button" class="btn btn-danger-sm" onclick="removeDiscordUser('${escapeHtml(uid)}')">Remove</button>`
-          : ""}
-      </div>
-    `;
+    return "<div class=\"access-item\">" +
+      "<div class=\"access-user-left subfont\">" +
+        (data.avatarUrl ? "<img src=\"" + escapeHtml(data.avatarUrl) + "\" alt=\"" + escapeHtml(displayName) + "\" class=\"access-pfp\" />" : "") +
+        "<strong>" + escapeHtml(displayName) + "</strong>" +
+        (isTargetAdmin ? "<span class=\"badge badge-primary\">Admin</span>" : "<span class=\"badge\">Member</span>") +
+      "</div>" +
+      (canRemove
+        ? "<button type=\"button\" class=\"btn btn-danger-sm remove-user-btn\" data-uid=\"" + escapeHtml(uid) + "\">Remove</button>"
+        : "") +
+    "</div>";
   }).join("");
+
+  container.querySelectorAll(".remove-user-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const uid = btn.dataset.uid;
+      openConfirmModal(
+        "Revoke Access",
+        "Are you sure you want to remove Discord user " + uid + " from the access list?",
+        async function () {
+          if (!currentUserIsAdmin) return;
+          const target = accessUsersMap[uid];
+          if (typeof target === "object" && target !== null && target.admin) return;
+          await db.ref("config/allowedDiscordIds/" + uid).remove();
+        }
+      );
+    });
+  });
 }
 
-window.editTeamPreset = function (id) {
-  const t = savedTeams[id];
-  if (!t) return;
-  document.getElementById("editingTeamId").value = id;
-  document.getElementById("presetTeamName").value = t.name || "";
-  document.getElementById("presetTeamPfp").value = t.pfp || "";
-  document.getElementById("saveTeamBtn").textContent = "Update Team";
-  document.getElementById("cancelEditTeamBtn").classList.remove("hidden");
-  switchPresetPanel("panelAddTeam");
-};
-
-window.deleteTeamPreset = async function (id) {
-  await db.ref(`presets/teams/${id}`).remove();
-};
-
-window.editRoundPreset = function (id) {
-  const r = savedRounds[id];
-  if (!r) return;
-  document.getElementById("editingRoundId").value = id;
-  document.getElementById("presetRoundName").value = r.roundName || "";
-  document.getElementById("presetGimmickTitle").value = r.gimmickTitle || "";
-  document.getElementById("presetGimmickDesc").value = r.gimmickDesc || "";
-  document.getElementById("saveRoundBtn").textContent = "Update Round/Gimmick";
-  document.getElementById("cancelEditRoundBtn").classList.remove("hidden");
-  switchPresetPanel("panelAddRound");
-};
-
-window.deleteRoundPreset = async function (id) {
-  await db.ref(`presets/rounds/${id}`).remove();
-};
-
-window.removeDiscordUser = async function (uid) {
-  if (!currentUserIsAdmin) return;
-  const target = accessUsersMap[uid];
-  if (typeof target === "object" && target !== null && target.admin) return;
-  await db.ref(`config/allowedDiscordIds/${uid}`).remove();
-};
-
-// Preset Selection Handlers
-document.getElementById("teamASelect").addEventListener("change", (e) => {
+document.getElementById("teamASelect").addEventListener("change", function (e) {
   const t = savedTeams[e.target.value];
   if (t) {
     document.getElementById("teamAName").value = t.name || "";
@@ -554,7 +733,7 @@ document.getElementById("teamASelect").addEventListener("change", (e) => {
   }
 });
 
-document.getElementById("teamBSelect").addEventListener("change", (e) => {
+document.getElementById("teamBSelect").addEventListener("change", function (e) {
   const t = savedTeams[e.target.value];
   if (t) {
     document.getElementById("teamBName").value = t.name || "";
@@ -562,20 +741,21 @@ document.getElementById("teamBSelect").addEventListener("change", (e) => {
   }
 });
 
-document.getElementById("roundPresetSelect").addEventListener("change", (e) => {
+document.getElementById("roundPresetSelect").addEventListener("change", function (e) {
   const r = savedRounds[e.target.value];
   if (r) {
     document.getElementById("currentRoundInput").value = r.roundName || "";
+    document.getElementById("bestOfInput").value = r.bestOf ?? 3;
     document.getElementById("gimmickTitle").value = r.gimmickTitle || "";
     document.getElementById("gimmickDesc").value = r.gimmickDesc || "";
   }
 });
 
-// Live Control Submit
-document.getElementById("liveControlForm").addEventListener("submit", async (e) => {
+document.getElementById("liveControlForm").addEventListener("submit", async function (e) {
   e.preventDefault();
   const payload = {
     round: document.getElementById("currentRoundInput").value.trim(),
+    bestOf: Math.max(1, parseInt(document.getElementById("bestOfInput").value, 10) || 3),
     teamA: {
       name: document.getElementById("teamAName").value.trim(),
       pfp: document.getElementById("teamAPfp").value.trim(),
@@ -589,7 +769,7 @@ document.getElementById("liveControlForm").addEventListener("submit", async (e) 
     gimmick: {
       target: document.getElementById("gimmickTarget").value,
       title: document.getElementById("gimmickTitle").value.trim(),
-      description: document.getElementById("gimmickDesc").value.trim()
+      description: document.getElementById("gimmickDesc").value
     },
     updatedAt: Date.now()
   };
@@ -597,63 +777,35 @@ document.getElementById("liveControlForm").addEventListener("submit", async (e) 
   await db.ref("publicState/match").set(payload);
 });
 
-// Save / Update Team Preset
-document.getElementById("addTeamForm").addEventListener("submit", async (e) => {
+document.getElementById("panelAddTeam").addEventListener("submit", async function (e) {
   e.preventDefault();
-  const editId = document.getElementById("editingTeamId").value;
-  const teamData = {
-    name: document.getElementById("presetTeamName").value.trim(),
-    pfp: document.getElementById("presetTeamPfp").value.trim()
-  };
+  const name = document.getElementById("presetTeamName").value.trim();
+  const pfp = document.getElementById("presetTeamPfp").value.trim();
+  if (!name || !pfp) return;
 
-  if (editId) {
-    await db.ref(`presets/teams/${editId}`).update(teamData);
-  } else {
-    await db.ref("presets/teams").push(teamData);
-  }
-
-  resetTeamForm();
+  await db.ref("presets/teams").push({ name: name, pfp: pfp });
+  e.target.reset();
 });
 
-document.getElementById("cancelEditTeamBtn").addEventListener("click", resetTeamForm);
-
-function resetTeamForm() {
-  document.getElementById("addTeamForm").reset();
-  document.getElementById("editingTeamId").value = "";
-  document.getElementById("saveTeamBtn").textContent = "Save Team";
-  document.getElementById("cancelEditTeamBtn").classList.add("hidden");
-}
-
-// Save / Update Round Preset
-document.getElementById("addRoundForm").addEventListener("submit", async (e) => {
+document.getElementById("panelAddRound").addEventListener("submit", async function (e) {
   e.preventDefault();
-  const editId = document.getElementById("editingRoundId").value;
-  const roundData = {
-    roundName: document.getElementById("presetRoundName").value.trim(),
-    gimmickTitle: document.getElementById("presetGimmickTitle").value.trim(),
-    gimmickDesc: document.getElementById("presetGimmickDesc").value.trim()
-  };
+  const roundName = document.getElementById("presetRoundName").value.trim();
+  const bestOf = Math.max(1, parseInt(document.getElementById("presetBestOf").value, 10) || 3);
+  const gimmickTitle = document.getElementById("presetGimmickTitle").value.trim();
+  const gimmickDesc = document.getElementById("presetGimmickDesc").value;
+  if (!roundName || !gimmickTitle || !gimmickDesc.trim()) return;
 
-  if (editId) {
-    await db.ref(`presets/rounds/${editId}`).update(roundData);
-  } else {
-    await db.ref("presets/rounds").push(roundData);
-  }
-
-  resetRoundForm();
+  await db.ref("presets/rounds").push({
+    roundName: roundName,
+    bestOf: bestOf,
+    gimmickTitle: gimmickTitle,
+    gimmickDesc: gimmickDesc
+  });
+  e.target.reset();
+  document.getElementById("presetBestOf").value = "3";
 });
 
-document.getElementById("cancelEditRoundBtn").addEventListener("click", resetRoundForm);
-
-function resetRoundForm() {
-  document.getElementById("addRoundForm").reset();
-  document.getElementById("editingRoundId").value = "";
-  document.getElementById("saveRoundBtn").textContent = "Save Round/Gimmick";
-  document.getElementById("cancelEditRoundBtn").classList.add("hidden");
-}
-
-// Add Discord UID to Access List (available to any authenticated user)
-document.getElementById("addDiscordUserForm").addEventListener("submit", async (e) => {
+document.getElementById("addDiscordUserForm").addEventListener("submit", async function (e) {
   e.preventDefault();
   const uidInput = document.getElementById("newDiscordUidInput");
   const adminInput = document.getElementById("newDiscordAdminInput");
@@ -663,7 +815,7 @@ document.getElementById("addDiscordUserForm").addEventListener("submit", async (
   const existing = accessUsersMap[uid];
   const existingObj = typeof existing === "object" && existing !== null ? existing : {};
 
-  await db.ref(`config/allowedDiscordIds/${uid}`).set({
+  await db.ref("config/allowedDiscordIds/" + uid).set({
     username: existingObj.username || uid,
     avatarUrl: existingObj.avatarUrl || "",
     admin: Boolean(existingObj.admin || (currentUserIsAdmin && adminInput.checked))
@@ -673,58 +825,81 @@ document.getElementById("addDiscordUserForm").addEventListener("submit", async (
   adminInput.checked = false;
 });
 
-// Tiltify Campaign Sync Request
-document.getElementById("tiltifyLookupForm").addEventListener("submit", async (e) => {
+document.getElementById("tiltifyLookupForm").addEventListener("submit", function (e) {
   e.preventDefault();
-  await db.ref("config/tiltifyLookup").set({
-    entityType: document.getElementById("tiltifyEntityType").value,
-    ownerSlug: document.getElementById("tiltifyOwnerSlug").value.trim(),
-    campaignSlug: document.getElementById("tiltifyCampaignSlug").value.trim(),
-    status: "pending",
-    requestedAt: Date.now()
-  });
+  const entityType = document.getElementById("tiltifyEntityType").value;
+  const ownerSlug = document.getElementById("tiltifyOwnerSlug").value.trim();
+  const campaignSlug = document.getElementById("tiltifyCampaignSlug").value.trim();
+
+  async function queueSync(postHistory) {
+    await db.ref("config/tiltifyLookup").set({
+      entityType: entityType,
+      ownerSlug: ownerSlug,
+      campaignSlug: campaignSlug,
+      postHistoricalToDiscord: Boolean(postHistory),
+      status: "pending",
+      requestedAt: Date.now()
+    });
+  }
+
+  openConfirmModal(
+    "Post Past Donations to Discord?",
+    "Would you like to post past donations from this campaign through the Discord webhook as well?",
+    async function () {
+      await queueSync(true);
+    },
+    async function () {
+      await queueSync(false);
+    }
+  );
 });
 
-// Page Tab Switching (Dashboard vs Control)
-document.querySelectorAll(".page-tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
+document.querySelectorAll(".page-tab-btn").forEach(function (btn) {
+  btn.addEventListener("click", function () {
     const targetId = btn.dataset.page;
     const panel = targetId ? document.getElementById(targetId) : null;
     if (!panel) return;
 
-    document.querySelectorAll(".page-tab-btn").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".page-panel").forEach((p) => p.classList.add("hidden"));
+    document.querySelectorAll(".page-tab-btn").forEach(function (b) {
+      b.classList.remove("active");
+    });
+    document.querySelectorAll(".page-panel").forEach(function (p) {
+      p.classList.add("hidden");
+    });
     btn.classList.add("active");
     panel.classList.remove("hidden");
   });
 });
 
-// Preset Sub-Tab Switching (Add Team vs Add Round/Gimmick)
 function switchPresetPanel(panelId) {
   const panel = panelId ? document.getElementById(panelId) : null;
   if (!panel) return;
 
-  document.querySelectorAll(".preset-tab-btn").forEach((b) => {
+  document.querySelectorAll(".preset-tab-btn").forEach(function (b) {
     b.classList.toggle("active", b.dataset.presetPanel === panelId);
   });
-  document.querySelectorAll(".preset-panel").forEach((p) => p.classList.add("hidden"));
+  document.querySelectorAll(".preset-panel").forEach(function (p) {
+    p.classList.add("hidden");
+  });
   panel.classList.remove("hidden");
 }
 
-document.querySelectorAll(".preset-tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
+document.querySelectorAll(".preset-tab-btn").forEach(function (btn) {
+  btn.addEventListener("click", function () {
     switchPresetPanel(btn.dataset.presetPanel);
   });
 });
 
 function escapeHtml(str) {
-  return String(str ?? "").replace(/[&<>"']/g, (m) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  }[m]));
+  return String(str ?? "").replace(/[&<>"']/g, function (m) {
+    return {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    }[m];
+  });
 }
 
 checkDiscordAuth();
