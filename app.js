@@ -169,6 +169,7 @@ document.addEventListener("click", function () {
 // 4. DISCORD OAUTH2 + ALLOWLIST AUTH
 // ==========================================
 let currentDiscordUser = null;
+let currentUserIsOwner = false;
 let currentUserIsAdmin = false;
 let accessUsersMap = {};
 let latestDonationsMap = {};
@@ -179,6 +180,27 @@ let tokenExpiresAt = 0;
 let donorSearchQuery = "";
 const newDonationTimestamps = new Map();
 let initialDonationsLoaded = false;
+
+function syncRoleStateFromEntry(entry) {
+  const isOwner = typeof entry === "object" && entry !== null ? Boolean(entry.owner) : false;
+  const isAdmin = isOwner || (typeof entry === "object" && entry !== null ? Boolean(entry.admin) : false);
+  currentUserIsOwner = isOwner;
+  currentUserIsAdmin = isAdmin;
+  applyTiltifyCredentialsPermissions();
+}
+
+function applyTiltifyCredentialsPermissions() {
+  const idInput = document.getElementById("tiltifyClientIdInput");
+  const secretInput = document.getElementById("tiltifyClientSecretInput");
+  if (!idInput || !secretInput) return;
+
+  idInput.disabled = !currentUserIsOwner;
+  secretInput.disabled = !currentUserIsOwner;
+  idInput.title = currentUserIsOwner ? "" : "Only Owners can modify Tiltify Client ID";
+  secretInput.title = currentUserIsOwner ? "" : "Only Owners can modify Tiltify Client Secret";
+  if (idInput.parentElement) idInput.parentElement.classList.toggle("is-locked", !currentUserIsOwner);
+  if (secretInput.parentElement) secretInput.parentElement.classList.toggle("is-locked", !currentUserIsOwner);
+}
 
 function getDiscordAvatarUrl(user) {
   if (user && user.avatar) {
@@ -233,11 +255,13 @@ async function checkDiscordAuth() {
     }
 
     const avatarUrl = getDiscordAvatarUrl(user);
-    const existingAdmin = typeof entry === "object" && entry !== null ? Boolean(entry.admin) : false;
+    const existingOwner = typeof entry === "object" && entry !== null ? Boolean(entry.owner) : false;
+    const existingAdmin = existingOwner || (typeof entry === "object" && entry !== null ? Boolean(entry.admin) : false);
 
     await db.ref("config/allowedDiscordIds/" + user.id).update({
       username: user.username,
       avatarUrl: avatarUrl,
+      owner: existingOwner,
       admin: existingAdmin
     });
 
@@ -245,9 +269,10 @@ async function checkDiscordAuth() {
       id: user.id,
       username: user.username,
       avatarUrl: avatarUrl,
+      owner: existingOwner,
       admin: existingAdmin
     };
-    currentUserIsAdmin = existingAdmin;
+    syncRoleStateFromEntry({ owner: existingOwner, admin: existingAdmin });
 
     renderNavbarUser(currentDiscordUser);
     setupPresence(currentDiscordUser);
@@ -395,16 +420,16 @@ function renderGimmickDescriptionHtml(rawText) {
 }
 
 function getTiltifyCredsForDashboard() {
-  const inputId = document.getElementById("tiltifyClientIdInput")?.value?.trim() || "";
-  const inputSecret = document.getElementById("tiltifyClientSecretInput")?.value?.trim() || "";
+  const inputId = currentUserIsOwner ? (document.getElementById("tiltifyClientIdInput")?.value?.trim() || "") : "";
+  const inputSecret = currentUserIsOwner ? (document.getElementById("tiltifyClientSecretInput")?.value?.trim() || "") : "";
   const savedId = sessionStorage.getItem("tiltify_client_id") || "";
   const savedSecret = sessionStorage.getItem("tiltify_client_secret") || "";
 
   const clientId = inputId || (latestLookupConfig && latestLookupConfig.tiltifyClientId) || savedId || "";
   const clientSecret = inputSecret || (latestLookupConfig && latestLookupConfig.tiltifyClientSecret) || savedSecret || "";
 
-  if (inputId) sessionStorage.setItem("tiltify_client_id", inputId);
-  if (inputSecret) sessionStorage.setItem("tiltify_client_secret", inputSecret);
+  if (currentUserIsOwner && inputId) sessionStorage.setItem("tiltify_client_id", inputId);
+  if (currentUserIsOwner && inputSecret) sessionStorage.setItem("tiltify_client_secret", inputSecret);
 
   return { clientId: clientId, clientSecret: clientSecret };
 }
@@ -881,6 +906,7 @@ function initDashboardListeners() {
     document.getElementById("tiltifyCampaignSlug").value = cfg.campaignSlug || "";
     if (cfg.tiltifyClientId) document.getElementById("tiltifyClientIdInput").value = cfg.tiltifyClientId;
     if (cfg.tiltifyClientSecret) document.getElementById("tiltifyClientSecretInput").value = cfg.tiltifyClientSecret;
+    applyTiltifyCredentialsPermissions();
 
     const statusEl = document.getElementById("tiltifyStatus");
     if (cfg.status === "connected") {
@@ -949,8 +975,7 @@ function initDashboardListeners() {
   db.ref("config/allowedDiscordIds").on("value", function (snap) {
     accessUsersMap = snap.val() || {};
     if (currentDiscordUser && accessUsersMap[currentDiscordUser.id]) {
-      const me = accessUsersMap[currentDiscordUser.id];
-      currentUserIsAdmin = typeof me === "object" && me !== null ? Boolean(me.admin) : false;
+      syncRoleStateFromEntry(accessUsersMap[currentDiscordUser.id]);
     }
     renderAccessList();
   });
@@ -1126,22 +1151,65 @@ function renderAccessList() {
   container.innerHTML = entries.map(function (pair) {
     const uid = pair[0];
     const rawVal = pair[1];
-    const data = typeof rawVal === "object" && rawVal !== null ? rawVal : { username: uid, admin: false };
-    const isTargetAdmin = Boolean(data.admin);
+    const data = typeof rawVal === "object" && rawVal !== null ? rawVal : { username: uid, owner: false, admin: false };
+    const isTargetOwner = Boolean(data.owner);
+    const isTargetAdmin = isTargetOwner || Boolean(data.admin);
     const displayName = data.username && data.username !== uid ? data.username + " (" + uid + ")" : uid;
-    const canRemove = currentUserIsAdmin && !isTargetAdmin && uid !== currentDiscordUser?.id;
+    const isSelf = uid === currentDiscordUser?.id;
+
+    // Owners can remove Admins and Members (never themselves or another Owner).
+    // Admins can only remove Members.
+    const canRemove = !isSelf && !isTargetOwner && (
+      currentUserIsOwner || (currentUserIsAdmin && !isTargetAdmin)
+    );
+
+    // Owners can promote/demote Admin on non-Owner users.
+    const canToggleAdmin = currentUserIsOwner && !isTargetOwner;
+
+    let badgeHtml = "<span class=\"badge\">Member</span>";
+    if (isTargetOwner) {
+      badgeHtml = "<span class=\"badge badge-owner\">Owner</span>";
+    } else if (isTargetAdmin) {
+      badgeHtml = "<span class=\"badge badge-primary\">Admin</span>";
+    }
+
+    const toggleBtnHtml = canToggleAdmin
+      ? "<button type=\"button\" class=\"btn btn-outline btn-sm toggle-admin-btn\" data-uid=\"" + escapeHtml(uid) + "\">" +
+          (isTargetAdmin ? "Remove Admin" : "Make Admin") +
+        "</button>"
+      : "";
+
+    const removeBtnHtml = canRemove
+      ? "<button type=\"button\" class=\"btn btn-danger-sm remove-user-btn\" data-uid=\"" + escapeHtml(uid) + "\">Remove</button>"
+      : "";
 
     return "<div class=\"access-item\">" +
       "<div class=\"access-user-left subfont\">" +
         (data.avatarUrl ? "<img src=\"" + escapeHtml(data.avatarUrl) + "\" alt=\"" + escapeHtml(displayName) + "\" class=\"access-pfp\" />" : "") +
         "<strong>" + escapeHtml(displayName) + "</strong>" +
-        (isTargetAdmin ? "<span class=\"badge badge-primary\">Admin</span>" : "<span class=\"badge\">Member</span>") +
+        badgeHtml +
       "</div>" +
-      (canRemove
-        ? "<button type=\"button\" class=\"btn btn-danger-sm remove-user-btn\" data-uid=\"" + escapeHtml(uid) + "\">Remove</button>"
-        : "") +
+      "<div class=\"item-actions\">" +
+        toggleBtnHtml +
+        removeBtnHtml +
+      "</div>" +
     "</div>";
   }).join("");
+
+  container.querySelectorAll(".toggle-admin-btn").forEach(function (btn) {
+    btn.addEventListener("click", async function () {
+      if (!currentUserIsOwner) return;
+      const uid = btn.dataset.uid;
+      const rawVal = accessUsersMap[uid];
+      const existing = typeof rawVal === "object" && rawVal !== null ? rawVal : { username: uid, avatarUrl: "", owner: false, admin: false };
+      if (existing.owner) return;
+
+      const nextAdmin = !Boolean(existing.admin);
+      await db.ref("config/allowedDiscordIds/" + uid).update({
+        admin: nextAdmin
+      });
+    });
+  });
 
   container.querySelectorAll(".remove-user-btn").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -1150,9 +1218,12 @@ function renderAccessList() {
         "Revoke Access",
         "Are you sure you want to remove Discord user " + uid + " from the access list?",
         async function () {
-          if (!currentUserIsAdmin) return;
+          if (uid === currentDiscordUser?.id) return;
           const target = accessUsersMap[uid];
-          if (typeof target === "object" && target !== null && target.admin) return;
+          const isTargetOwner = typeof target === "object" && target !== null && Boolean(target.owner);
+          const isTargetAdmin = isTargetOwner || (typeof target === "object" && target !== null && Boolean(target.admin));
+          if (isTargetOwner) return;
+          if (!currentUserIsOwner && (!currentUserIsAdmin || isTargetAdmin)) return;
           await db.ref("config/allowedDiscordIds/" + uid).remove();
         }
       );
@@ -1278,15 +1349,17 @@ document.getElementById("addDiscordUserForm").addEventListener("submit", async f
 
   const existing = accessUsersMap[uid];
   const existingObj = typeof existing === "object" && existing !== null ? existing : {};
+  const grantAdmin = Boolean(existingObj.admin || (currentUserIsOwner && adminInput && adminInput.checked));
 
   await db.ref("config/allowedDiscordIds/" + uid).set({
     username: existingObj.username || uid,
     avatarUrl: existingObj.avatarUrl || "",
-    admin: Boolean(existingObj.admin || (currentUserIsAdmin && adminInput.checked))
+    owner: Boolean(existingObj.owner),
+    admin: Boolean(existingObj.owner || grantAdmin)
   });
 
   uidInput.value = "";
-  adminInput.checked = false;
+  if (adminInput) adminInput.checked = false;
 });
 
 document.getElementById("tiltifyLookupForm").addEventListener("submit", function (e) {
@@ -1294,11 +1367,11 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
   const entityType = document.getElementById("tiltifyEntityType").value;
   const ownerSlug = document.getElementById("tiltifyOwnerSlug").value.trim();
   const campaignSlug = document.getElementById("tiltifyCampaignSlug").value.trim();
-  const clientIdOverride = document.getElementById("tiltifyClientIdInput").value.trim();
-  const clientSecretOverride = document.getElementById("tiltifyClientSecretInput").value.trim();
+  const clientIdOverride = currentUserIsOwner ? (document.getElementById("tiltifyClientIdInput").value.trim()) : "";
+  const clientSecretOverride = currentUserIsOwner ? (document.getElementById("tiltifyClientSecretInput").value.trim()) : "";
 
-  if (clientIdOverride) sessionStorage.setItem("tiltify_client_id", clientIdOverride);
-  if (clientSecretOverride) sessionStorage.setItem("tiltify_client_secret", clientSecretOverride);
+  if (currentUserIsOwner && clientIdOverride) sessionStorage.setItem("tiltify_client_id", clientIdOverride);
+  if (currentUserIsOwner && clientSecretOverride) sessionStorage.setItem("tiltify_client_secret", clientSecretOverride);
   cachedTiltifyToken = null;
   tokenExpiresAt = 0;
 
@@ -1311,8 +1384,10 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
       status: "pending",
       requestedAt: Date.now()
     };
-    if (clientIdOverride) payload.tiltifyClientId = clientIdOverride;
-    if (clientSecretOverride) payload.tiltifyClientSecret = clientSecretOverride;
+    if (currentUserIsOwner) {
+      if (clientIdOverride) payload.tiltifyClientId = clientIdOverride;
+      if (clientSecretOverride) payload.tiltifyClientSecret = clientSecretOverride;
+    }
 
     latestLookupConfig = Object.assign({}, latestLookupConfig, payload);
     await db.ref("config/tiltifyLookup").update(payload);
@@ -1418,5 +1493,6 @@ function escapeHtml(str) {
     }[m];
   });
 }
+
 
 checkDiscordAuth();
