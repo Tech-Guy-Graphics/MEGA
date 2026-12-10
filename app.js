@@ -369,7 +369,9 @@ async function getDashboardTiltifyToken() {
     return cachedTiltifyToken;
   }
   const creds = getTiltifyCredsForDashboard();
-  if (!creds.clientId || !creds.clientSecret) return null;
+  if (!creds.clientId || !creds.clientSecret) {
+    throw new Error("Missing Tiltify Client ID or Client Secret (enter them in Tiltify Campaign Sync).");
+  }
 
   const res = await fetch(TILTIFY_TOKEN_URL, {
     method: "POST",
@@ -381,19 +383,129 @@ async function getDashboardTiltifyToken() {
       scope: "public"
     })
   });
-  if (!res.ok) throw new Error("Tiltify token error (" + res.status + ")");
+  if (!res.ok) {
+    const errText = await res.text().catch(function () { return ""; });
+    throw new Error("Tiltify token error (" + res.status + ")" + (errText ? ": " + errText : ""));
+  }
   const json = await res.json();
+  if (!json.access_token) {
+    throw new Error("Tiltify token response missing access_token.");
+  }
   cachedTiltifyToken = json.access_token;
   tokenExpiresAt = Date.now() + (json.expires_in || 7200) * 1000;
   return cachedTiltifyToken;
 }
 
+function parseTiltifySlugInputs(rawOwner, rawCampaign, rawType) {
+  let entityType = rawType || "user";
+  let owner = String(rawOwner || "").trim();
+  let campaign = String(rawCampaign || "").trim();
+
+  const fullUrl = campaign.indexOf("http") === 0 ? campaign : (owner.indexOf("http") === 0 ? owner : null);
+  if (fullUrl) {
+    try {
+      const urlObj = new URL(fullUrl);
+      const parts = urlObj.pathname.split("/").filter(Boolean);
+      if (parts.length >= 2) {
+        if (parts[0].charAt(0) === "@") {
+          entityType = "user";
+          owner = parts[0].slice(1);
+        } else if (parts[0].charAt(0) === "+") {
+          entityType = "team";
+          owner = parts[0].slice(1);
+        } else {
+          owner = parts[0];
+        }
+        campaign = parts[1];
+      }
+    } catch (_) {}
+  }
+
+  owner = owner.replace(/^[@+]+/, "").replace(/^\/+|\/+$/g, "");
+  campaign = campaign.replace(/^\/+|\/+$/g, "");
+  return { entityType: entityType, owner: owner, campaign: campaign };
+}
+
+async function resolveCampaignIdIfNeeded(token) {
+  if (latestLookupConfig && latestLookupConfig.campaignId) {
+    return String(latestLookupConfig.campaignId);
+  }
+  if (!latestLookupConfig || !latestLookupConfig.ownerSlug || !latestLookupConfig.campaignSlug) {
+    return null;
+  }
+
+  const headers = { Authorization: "Bearer " + token, Accept: "application/json" };
+  const parsed = parseTiltifySlugInputs(
+    latestLookupConfig.ownerSlug,
+    latestLookupConfig.campaignSlug,
+    latestLookupConfig.entityType
+  );
+
+  const ownerEndpoint = parsed.entityType === "team"
+    ? TILTIFY_API_BASE + "/teams/by/slug/" + encodeURIComponent(parsed.owner)
+    : TILTIFY_API_BASE + "/users/by/slug/" + encodeURIComponent(parsed.owner);
+
+  const ownerRes = await fetch(ownerEndpoint, { headers: headers });
+  if (!ownerRes.ok) {
+    throw new Error("Tiltify " + parsed.entityType + " \"" + parsed.owner + "\" not found (HTTP " + ownerRes.status + ")");
+  }
+  const ownerData = (await ownerRes.json()).data;
+
+  const campBySlugEndpoint = parsed.entityType === "team"
+    ? TILTIFY_API_BASE + "/teams/" + ownerData.id + "/campaigns/by/slug/" + encodeURIComponent(parsed.campaign)
+    : TILTIFY_API_BASE + "/users/" + ownerData.id + "/campaigns/by/slug/" + encodeURIComponent(parsed.campaign);
+
+  const campRes = await fetch(campBySlugEndpoint, { headers: headers });
+  let campaignObj = null;
+
+  if (campRes.ok) {
+    campaignObj = (await campRes.json()).data;
+  } else {
+    const listEndpoint = parsed.entityType === "team"
+      ? TILTIFY_API_BASE + "/teams/" + ownerData.id + "/campaigns?limit=50"
+      : TILTIFY_API_BASE + "/users/" + ownerData.id + "/campaigns?limit=50";
+    const listRes = await fetch(listEndpoint, { headers: headers });
+    if (listRes.ok) {
+      const list = (await listRes.json()).data || [];
+      const target = parsed.campaign.toLowerCase();
+      campaignObj = list.find(function (c) {
+        return (c.slug && c.slug.toLowerCase() === target) || (c.name && c.name.toLowerCase() === target);
+      });
+    }
+  }
+
+  if (!campaignObj || !campaignObj.id) {
+    throw new Error("Campaign \"" + parsed.campaign + "\" not found under " + parsed.owner);
+  }
+
+  latestLookupConfig = Object.assign({}, latestLookupConfig, {
+    campaignId: campaignObj.id,
+    resolvedName: campaignObj.name
+  });
+
+  await db.ref("config/tiltifyLookup").update({
+    campaignId: campaignObj.id,
+    resolvedName: campaignObj.name,
+    status: "connected",
+    errorMessage: null
+  }).catch(function () {});
+
+  return String(campaignObj.id);
+}
+
 async function fetchTiltifyCampaignDirectly() {
-  const campaignId = latestLookupConfig && latestLookupConfig.campaignId;
-  if (!campaignId) return;
+  const statusEl = document.getElementById("tiltifyStatus");
+  const creds = getTiltifyCredsForDashboard();
+  if (!creds.clientId || !creds.clientSecret) {
+    if (statusEl && !statusEl.textContent) {
+      statusEl.textContent = "Enter Tiltify Client ID and Client Secret to load campaign data.";
+    }
+    return;
+  }
 
   const token = await getDashboardTiltifyToken();
-  if (!token) return;
+  const campaignId = await resolveCampaignIdIfNeeded(token);
+  if (!campaignId) return;
 
   const headers = { Authorization: "Bearer " + token, Accept: "application/json" };
 
@@ -403,8 +515,12 @@ async function fetchTiltifyCampaignDirectly() {
     fetch(TILTIFY_API_BASE + "/campaigns/" + encodeURIComponent(campaignId) + "/donation_matches?limit=25", { headers: headers })
   ]);
 
-  if (!campRes.ok) return;
-  const campData = ((await campRes.json()).data) || {};
+  if (!campRes.ok) {
+    throw new Error("Tiltify campaign fetch failed (HTTP " + campRes.status + ")");
+  }
+
+  const campJson = await campRes.json();
+  const campData = campJson.data || campJson;
   const rawDonations = donRes.ok ? (((await donRes.json()).data) || []) : [];
   const rawMatches = matchRes.ok ? (((await matchRes.json()).data) || []) : [];
 
@@ -431,11 +547,16 @@ async function fetchTiltifyCampaignDirectly() {
     return ev.active && (!ev.endsAt || ev.endsAt > now);
   }) || null;
 
+  const raisedVal = campData.amount_raised && campData.amount_raised.value != null
+    ? campData.amount_raised.value
+    : (campData.total_amount_raised && campData.total_amount_raised.value != null ? campData.total_amount_raised.value : 0);
+  const goalVal = campData.goal && campData.goal.value != null ? campData.goal.value : 0;
+
   const charityPayload = {
     title: campData.name || "Charity Tournament",
     avatarUrl: campData.avatar?.src || campData.avatar?.url || campData.user?.avatar?.src || "",
-    raised: Number((campData.amount_raised && campData.amount_raised.value) != null ? campData.amount_raised.value : 0),
-    goal: Number((campData.goal && campData.goal.value) != null ? campData.goal.value : 0),
+    raised: Number(raisedVal || 0),
+    goal: Number(goalVal || 0),
     currency: (campData.amount_raised && campData.amount_raised.currency) || "USD",
     activeMatch: activeMatch,
     matchEvents: matchEvents
@@ -449,11 +570,12 @@ async function fetchTiltifyCampaignDirectly() {
     const matchedEv = matchEvents.find(function (ev) {
       return donTime >= (ev.startsAt || 0) && (!ev.endsAt || donTime <= ev.endsAt);
     });
+    const amtVal = d.amount && d.amount.value != null ? d.amount.value : (d.amount || 0);
     donationsMap[id] = {
       id: id,
       campaignId: String(campaignId),
       donorName: d.donor_name || "Anonymous",
-      amount: Number((d.amount && d.amount.value) != null ? d.amount.value : 0),
+      amount: Number(amtVal || 0),
       currency: (d.amount && d.amount.currency) || "USD",
       comment: d.donor_comment || "",
       completedAt: d.completed_at || new Date().toISOString(),
@@ -481,6 +603,10 @@ async function fetchTiltifyCampaignDirectly() {
   latestDonationsMap = donationsMap;
   renderCharityAndMatches(charityPayload);
   renderDonations(donationsMap, newlyArrived, true);
+
+  if (statusEl) {
+    statusEl.textContent = "Connected: \"" + charityPayload.title + "\" (Campaign ID: " + campaignId + ")";
+  }
 }
 
 function isDonationMatched(d, charity) {
@@ -702,14 +828,17 @@ function initDashboardListeners() {
     }
 
     fetchTiltifyCampaignDirectly().catch(function (err) {
-      console.warn("Tiltify direct fetch error:", err);
+      console.warn("[Dashboard] Tiltify fetch error:", err.message || err);
+      if (statusEl) statusEl.textContent = "Tiltify API Error: " + (err.message || err);
     });
   }, function (err) {
     console.warn("[Dashboard] tiltifyLookup listener error:", err.message);
   });
 
   setInterval(function () {
-    fetchTiltifyCampaignDirectly().catch(function () {});
+    fetchTiltifyCampaignDirectly().catch(function (err) {
+      console.warn("[Dashboard] Tiltify poll error:", err.message || err);
+    });
   }, 30000);
 
   db.ref("publicState/match").on("value", function (snap) {
@@ -1097,8 +1226,15 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
     if (clientIdOverride) payload.tiltifyClientId = clientIdOverride;
     if (clientSecretOverride) payload.tiltifyClientSecret = clientSecretOverride;
 
+    latestLookupConfig = Object.assign({}, latestLookupConfig, payload);
     await db.ref("config/tiltifyLookup").update(payload);
-    await fetchTiltifyCampaignDirectly().catch(function () {});
+    try {
+      await fetchTiltifyCampaignDirectly();
+    } catch (err) {
+      console.warn("[Dashboard] Tiltify sync error:", err.message || err);
+      const statusEl = document.getElementById("tiltifyStatus");
+      if (statusEl) statusEl.textContent = "Tiltify API Error: " + (err.message || err);
+    }
   }
 
   openConfirmModal(
@@ -1182,7 +1318,7 @@ document.querySelectorAll(".preset-tab-btn").forEach(function (btn) {
   });
 });
 
-function escapeHtml(str) {
+function escapeOverlayHtml(str) {
   return String(str != null ? str : "").replace(/[&<>"']/g, function (m) {
     return {
       "&": "&amp;",
