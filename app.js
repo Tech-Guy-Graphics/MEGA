@@ -16,6 +16,9 @@ const DISCORD_CONFIG = {
   redirectUri: window.location.origin + window.location.pathname
 };
 
+const TILTIFY_API_BASE = "https://v5api.tiltify.com/api/public";
+const TILTIFY_TOKEN_URL = "https://v5api.tiltify.com/oauth/token";
+
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.database();
@@ -133,6 +136,10 @@ let currentUserIsAdmin = false;
 let accessUsersMap = {};
 let latestDonationsMap = {};
 let latestCharityData = null;
+let latestLookupConfig = null;
+let secretsConfig = null;
+let cachedTiltifyToken = null;
+let tokenExpiresAt = 0;
 let donorSearchQuery = "";
 const newDonationTimestamps = new Map();
 let initialDonationsLoaded = false;
@@ -294,7 +301,7 @@ function setupPresence(user) {
 }
 
 // ==========================================
-// 6. FORMATTING, DONATION MATCH & TIMESTAMPS
+// 6. FORMATTING, TILTIFY API FETCH & TIMESTAMPS
 // ==========================================
 function formatRelativeTime(isoOrMs) {
   const timeMs = typeof isoOrMs === "number" ? isoOrMs : Date.parse(isoOrMs);
@@ -343,6 +350,136 @@ function renderGimmickDescriptionHtml(rawText) {
   }).join("") + "</ul>";
 }
 
+function getTiltifyCredsForDashboard() {
+  const clientId = (latestLookupConfig && latestLookupConfig.tiltifyClientId) || (secretsConfig && secretsConfig.tiltifyClientId) || "";
+  const clientSecret = (latestLookupConfig && latestLookupConfig.tiltifyClientSecret) || (secretsConfig && secretsConfig.tiltifyClientSecret) || "";
+  return { clientId: clientId, clientSecret: clientSecret };
+}
+
+async function getDashboardTiltifyToken() {
+  if (cachedTiltifyToken && Date.now() < tokenExpiresAt - 60000) {
+    return cachedTiltifyToken;
+  }
+  const creds = getTiltifyCredsForDashboard();
+  if (!creds.clientId || !creds.clientSecret) return null;
+
+  const res = await fetch(TILTIFY_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: creds.clientId,
+      client_secret: creds.clientSecret,
+      grant_type: "client_credentials",
+      scope: "public"
+    })
+  });
+  if (!res.ok) throw new Error("Tiltify token error (" + res.status + ")");
+  const json = await res.json();
+  cachedTiltifyToken = json.access_token;
+  tokenExpiresAt = Date.now() + (json.expires_in || 7200) * 1000;
+  return cachedTiltifyToken;
+}
+
+async function fetchTiltifyCampaignDirectly() {
+  if (!secretsConfig) {
+    const secSnap = await db.ref("secrets").once("value");
+    secretsConfig = secSnap.val() || {};
+  }
+
+  const campaignId = latestLookupConfig && latestLookupConfig.campaignId;
+  if (!campaignId) return;
+
+  const token = await getDashboardTiltifyToken();
+  if (!token) return;
+
+  const headers = { Authorization: "Bearer " + token, Accept: "application/json" };
+
+  const [campRes, donRes, matchRes] = await Promise.all([
+    fetch(TILTIFY_API_BASE + "/campaigns/" + encodeURIComponent(campaignId), { headers: headers }),
+    fetch(TILTIFY_API_BASE + "/campaigns/" + encodeURIComponent(campaignId) + "/donations?limit=100", { headers: headers }),
+    fetch(TILTIFY_API_BASE + "/campaigns/" + encodeURIComponent(campaignId) + "/donation_matches?limit=25", { headers: headers })
+  ]);
+
+  if (!campRes.ok) return;
+  const campData = ((await campRes.json()).data) || {};
+  const rawDonations = donRes.ok ? (((await donRes.json()).data) || []) : [];
+  const rawMatches = matchRes.ok ? (((await matchRes.json()).data) || []) : [];
+
+  const now = Date.now();
+  const matchEvents = rawMatches.map(function (m) {
+    const startVal = (m.start_amount && m.start_amount.value != null)
+      ? m.start_amount.value
+      : ((m.amount_matched && m.amount_matched.value != null) ? m.amount_matched.value : 0);
+    const endVal = (m.end_amount && m.end_amount.value != null)
+      ? m.end_amount.value
+      : ((m.amount_matched && m.amount_matched.value != null) ? m.amount_matched.value : 0);
+    return {
+      id: m.id,
+      multiplier: Number(m.multiplier || m.match_multiplier || 2),
+      startAmount: Number(startVal),
+      endAmount: Number(endVal),
+      startsAt: m.starts_at ? Date.parse(m.starts_at) : 0,
+      endsAt: m.ends_at ? Date.parse(m.ends_at) : 0,
+      active: Boolean(m.active) || (m.ends_at ? Date.parse(m.ends_at) > now : false)
+    };
+  });
+
+  const activeMatch = matchEvents.find(function (ev) {
+    return ev.active && (!ev.endsAt || ev.endsAt > now);
+  }) || null;
+
+  const charityPayload = {
+    title: campData.name || "Charity Tournament",
+    avatarUrl: campData.avatar?.src || campData.avatar?.url || campData.user?.avatar?.src || "",
+    raised: Number((campData.amount_raised && campData.amount_raised.value) != null ? campData.amount_raised.value : 0),
+    goal: Number((campData.goal && campData.goal.value) != null ? campData.goal.value : 0),
+    currency: (campData.amount_raised && campData.amount_raised.currency) || "USD",
+    activeMatch: activeMatch,
+    matchEvents: matchEvents
+  };
+
+  const donationsMap = {};
+  rawDonations.forEach(function (d) {
+    if (!d || d.id == null) return;
+    const id = String(d.id);
+    const donTime = d.completed_at ? Date.parse(d.completed_at) : 0;
+    const matchedEv = matchEvents.find(function (ev) {
+      return donTime >= (ev.startsAt || 0) && (!ev.endsAt || donTime <= ev.endsAt);
+    });
+    donationsMap[id] = {
+      id: id,
+      campaignId: String(campaignId),
+      donorName: d.donor_name || "Anonymous",
+      amount: Number((d.amount && d.amount.value) != null ? d.amount.value : 0),
+      currency: (d.amount && d.amount.currency) || "USD",
+      comment: d.donor_comment || "",
+      completedAt: d.completed_at || new Date().toISOString(),
+      matchMultiplier: matchedEv ? matchedEv.multiplier : 0
+    };
+  });
+
+  const newlyArrived = new Set();
+  if (initialDonationsLoaded) {
+    Object.keys(donationsMap).forEach(function (id) {
+      if (!newDonationTimestamps.has(id)) {
+        newlyArrived.add(id);
+        newDonationTimestamps.set(id, now);
+      }
+    });
+  } else {
+    Object.keys(donationsMap).forEach(function (id) {
+      if (!newDonationTimestamps.has(id)) {
+        newDonationTimestamps.set(id, 0);
+      }
+    });
+  }
+
+  initialDonationsLoaded = true;
+  latestDonationsMap = donationsMap;
+  renderCharityAndMatches(charityPayload);
+  renderDonations(donationsMap, newlyArrived, true);
+}
+
 function isDonationMatched(d, charity) {
   if (Number(d.matchMultiplier || 0) > 0) return true;
   const donTime = d.completedAt ? Date.parse(d.completedAt) : 0;
@@ -377,7 +514,6 @@ function renderCharityAndMatches(charity) {
     avatarEl.classList.add("hidden");
   }
 
-  // Only show match segments on the progress bar if a donation was matched or match is active
   const segmentsEl = document.getElementById("dashMatchSegments");
   const matches = Array.isArray(charity.matchEvents) ? charity.matchEvents : Object.values(charity.matchEvents || {});
   const allDonations = Object.values(latestDonationsMap);
@@ -505,14 +641,12 @@ document.getElementById("donorSearchInput").addEventListener("input", function (
   renderDonations(latestDonationsMap, new Set(), false);
 });
 
-// Continuously update donation match timer every second
 setInterval(function () {
   if (latestCharityData && latestCharityData.activeMatch && Number(latestCharityData.activeMatch.endsAt || 0) > Date.now()) {
     renderCharityAndMatches(latestCharityData);
   }
 }, 1000);
 
-// Refresh donation timestamps & NEW badges every 30 seconds without fade animation
 setInterval(function () {
   if (Object.keys(latestDonationsMap).length > 0) {
     renderDonations(latestDonationsMap, new Set(), false);
@@ -528,17 +662,30 @@ setInterval(function () {
 let savedTeams = {};
 let savedRounds = {};
 
+function syncMasterToggleUi(enabled) {
+  const isEnabled = enabled !== false;
+  const toggleEl = document.getElementById("masterWidgetsToggle");
+  const labelEl = document.getElementById("masterWidgetsStateLabel");
+  if (toggleEl) toggleEl.checked = isEnabled;
+  if (labelEl) labelEl.textContent = isEnabled ? "ENABLED" : "DISABLED";
+}
+
 function initDashboardListeners() {
-  db.ref("publicState/charity").on("value", function (snap) {
-    renderCharityAndMatches(snap.val());
+  db.ref("config/widgetsEnabled").on("value", function (snap) {
+    const val = snap.val();
+    syncMasterToggleUi(val === null ? true : Boolean(val));
   });
 
   db.ref("config/tiltifyLookup").on("value", function (snap) {
     const cfg = snap.val();
     if (!cfg) return;
+    latestLookupConfig = cfg;
+
     document.getElementById("tiltifyEntityType").value = cfg.entityType || "user";
     document.getElementById("tiltifyOwnerSlug").value = cfg.ownerSlug || "";
     document.getElementById("tiltifyCampaignSlug").value = cfg.campaignSlug || "";
+    if (cfg.tiltifyClientId) document.getElementById("tiltifyClientIdInput").value = cfg.tiltifyClientId;
+    if (cfg.tiltifyClientSecret) document.getElementById("tiltifyClientSecretInput").value = cfg.tiltifyClientSecret;
 
     const statusEl = document.getElementById("tiltifyStatus");
     if (cfg.status === "connected") {
@@ -546,9 +693,18 @@ function initDashboardListeners() {
     } else if (cfg.status === "error") {
       statusEl.textContent = "Lookup Error: " + (cfg.errorMessage || "Could not find campaign.");
     } else if (cfg.status === "pending") {
-      statusEl.textContent = "Lookup queued — waiting for overlay widget to sync campaign...";
+      statusEl.textContent = "Lookup queued — syncing campaign...";
     }
+
+    fetchTiltifyCampaignDirectly().catch(function (err) {
+      console.warn("Tiltify direct fetch error:", err);
+    });
   });
+
+  fetchTiltifyCampaignDirectly().catch(function () {});
+  setInterval(function () {
+    fetchTiltifyCampaignDirectly().catch(function () {});
+  }, 30000);
 
   db.ref("publicState/match").on("value", function (snap) {
     const m = snap.val();
@@ -588,34 +744,6 @@ function initDashboardListeners() {
         return "<option value=\"" + escapeHtml(pair[0]) + "\">" + escapeHtml(pair[1].roundName) + " (Best of " + escapeHtml(String(pair[1].bestOf ?? 3)) + ")</option>";
       }).join("");
     renderSavedRoundsList();
-  });
-
-  db.ref("donations").on("value", function (snap) {
-    const val = snap.val() || {};
-    latestDonationsMap = val;
-    const newlyArrived = new Set();
-    const now = Date.now();
-
-    if (initialDonationsLoaded) {
-      Object.keys(val).forEach(function (id) {
-        if (!newDonationTimestamps.has(id)) {
-          newlyArrived.add(id);
-          newDonationTimestamps.set(id, now);
-        }
-      });
-    } else {
-      Object.keys(val).forEach(function (id) {
-        if (!newDonationTimestamps.has(id)) {
-          newDonationTimestamps.set(id, 0);
-        }
-      });
-    }
-
-    initialDonationsLoaded = true;
-    renderDonations(val, newlyArrived, true);
-    if (latestCharityData) {
-      renderCharityAndMatches(latestCharityData);
-    }
   });
 
   db.ref("config/allowedDiscordIds").on("value", function (snap) {
@@ -943,16 +1071,22 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
   const entityType = document.getElementById("tiltifyEntityType").value;
   const ownerSlug = document.getElementById("tiltifyOwnerSlug").value.trim();
   const campaignSlug = document.getElementById("tiltifyCampaignSlug").value.trim();
+  const clientIdOverride = document.getElementById("tiltifyClientIdInput").value.trim();
+  const clientSecretOverride = document.getElementById("tiltifyClientSecretInput").value.trim();
 
   async function queueSync(postHistory) {
-    await db.ref("config/tiltifyLookup").set({
+    const payload = {
       entityType: entityType,
       ownerSlug: ownerSlug,
       campaignSlug: campaignSlug,
       postHistoricalToDiscord: Boolean(postHistory),
       status: "pending",
       requestedAt: Date.now()
-    });
+    };
+    if (clientIdOverride) payload.tiltifyClientId = clientIdOverride;
+    if (clientSecretOverride) payload.tiltifyClientSecret = clientSecretOverride;
+
+    await db.ref("config/tiltifyLookup").update(payload);
   }
 
   openConfirmModal(
@@ -969,17 +1103,8 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
 
 async function setMasterWidgetsEnabled(enabled) {
   const isEnabled = Boolean(enabled);
-  const toggleEl = document.getElementById("masterWidgetsToggle");
-  const labelEl = document.getElementById("masterWidgetsStateLabel");
-  if (toggleEl) toggleEl.checked = isEnabled;
-  if (labelEl) labelEl.textContent = isEnabled ? "ENABLED" : "DISABLED";
-
-  // Writes only a single boolean to Firebase (minimal bandwidth)
-  await fetch(dbBaseUrl + "/config/widgetsEnabled.json?auth=" + encodeURIComponent(idToken), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(isEnabled)
-  });
+  syncMasterToggleUi(isEnabled);
+  await db.ref("config/widgetsEnabled").set(isEnabled);
 }
 
 document.getElementById("masterWidgetsToggle").addEventListener("change", function (e) {
@@ -1050,6 +1175,5 @@ function escapeHtml(str) {
     }[m];
   });
 }
-
 
 checkDiscordAuth();

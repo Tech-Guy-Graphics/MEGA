@@ -167,20 +167,20 @@
     <!-- ===================================== -->
     <section id="tabControl" class="page-panel hidden anim-fade-slide">
       <!-- FIRST CONTROL ON CONTROL PAGE: Master Widgets Toggle -->
-<section class="control-card master-toggle-card" id="masterWidgetsSection">
-  <div class="master-toggle-row">
-    <div class="master-toggle-copy">
-      <span class="master-toggle-badge">MASTER CONTROL</span>
-      <h2 class="master-toggle-title">Enable/Disable Stream Widgets</h2>
-      <p class="master-toggle-desc">Enables or disables charity overlays and alerts.</p>
-    </div>
-    <label class="switch-control" for="masterWidgetsToggle">
-      <input type="checkbox" id="masterWidgetsToggle" checked />
-      <span class="switch-slider"></span>
-      <span class="switch-state-label" id="masterWidgetsStateLabel">ENABLED</span>
-    </label>
-  </div>
-</section>
+      <section class="control-card master-toggle-card" id="masterWidgetsSection">
+        <div class="master-toggle-row">
+          <div class="master-toggle-copy">
+            <span class="master-toggle-badge">MASTER CONTROL</span>
+            <h2 class="master-toggle-title">Enable/Disable Charity Widgets & Alerts</h2>
+          </div>
+          <label class="switch-control" for="masterWidgetsToggle">
+            <input type="checkbox" id="masterWidgetsToggle" checked />
+            <span class="switch-slider"></span>
+            <span class="switch-state-label" id="masterWidgetsStateLabel">ENABLED</span>
+          </label>
+        </div>
+      </section>
+
       <!-- Tiltify Campaign Sync -->
       <div class="card">
         <h3>Synced Tiltify Campaign</h3>
@@ -199,6 +199,14 @@
           <div>
             <label class="subfont">Campaign Slug or URL</label>
             <input type="text" id="tiltifyCampaignSlug" placeholder="e.g. charity-cup" required />
+          </div>
+          <div>
+            <label class="subfont">Tiltify Client ID (Optional Override)</label>
+            <input type="text" id="tiltifyClientIdInput" placeholder="Uses secrets if blank" />
+          </div>
+          <div>
+            <label class="subfont">Tiltify Client Secret (Optional Override)</label>
+            <input type="password" id="tiltifyClientSecretInput" placeholder="Uses secrets if blank" />
           </div>
           <div class="align-end">
             <button type="submit" class="btn btn-accent">Sync Campaign</button>
