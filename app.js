@@ -48,7 +48,7 @@ themeToggle.addEventListener("click", function () {
 });
 
 // ==========================================
-// 3. MODAL HELPERS (Edit Team & Confirm)
+// 3. MODAL HELPERS (Edit Team, Edit Round & Confirm)
 // ==========================================
 let confirmCallback = null;
 let cancelCallback = null;
@@ -109,6 +109,43 @@ document.getElementById("editTeamModalForm").addEventListener("submit", async fu
 
   await db.ref("presets/teams/" + id).update({ name: name, pfp: pfp });
   closeEditTeamModal();
+});
+
+function openEditRoundModal(id) {
+  const round = savedRounds[id];
+  if (!round) return;
+  document.getElementById("modalRoundId").value = id;
+  document.getElementById("modalRoundName").value = round.roundName || "";
+  document.getElementById("modalRoundBestOf").value = round.bestOf ?? 3;
+  document.getElementById("modalRoundGimmickTitle").value = round.gimmickTitle || "";
+  document.getElementById("modalRoundGimmickDesc").value = round.gimmickDesc || "";
+  document.getElementById("editRoundModal").classList.remove("hidden");
+}
+
+function closeEditRoundModal() {
+  document.getElementById("editRoundModal").classList.add("hidden");
+  document.getElementById("editRoundModalForm").reset();
+}
+
+document.getElementById("closeEditRoundModal").addEventListener("click", closeEditRoundModal);
+document.getElementById("cancelEditRoundModal").addEventListener("click", closeEditRoundModal);
+
+document.getElementById("editRoundModalForm").addEventListener("submit", async function (e) {
+  e.preventDefault();
+  const id = document.getElementById("modalRoundId").value;
+  const roundName = document.getElementById("modalRoundName").value.trim();
+  const bestOf = Math.max(1, parseInt(document.getElementById("modalRoundBestOf").value, 10) || 3);
+  const gimmickTitle = document.getElementById("modalRoundGimmickTitle").value.trim();
+  const gimmickDesc = document.getElementById("modalRoundGimmickDesc").value;
+  if (!id || !roundName || !gimmickTitle || !gimmickDesc.trim()) return;
+
+  await db.ref("presets/rounds/" + id).update({
+    roundName: roundName,
+    bestOf: bestOf,
+    gimmickTitle: gimmickTitle,
+    gimmickDesc: gimmickDesc
+  });
+  closeEditRoundModal();
 });
 
 const adminInfoBtn = document.getElementById("adminInfoBtn");
@@ -374,7 +411,7 @@ function getTiltifyCredsForDashboard() {
 
 async function getDashboardTiltifyToken() {
   if (cachedTiltifyToken && Date.now() < tokenExpiresAt - 60000) {
-    logTiltifyStatus("Using cached Tiltify OAuth token.");
+    logTiltifyStatus("Using cached Tiltify OAuth token.", false);
     return cachedTiltifyToken;
   }
   const creds = getTiltifyCredsForDashboard();
@@ -382,7 +419,7 @@ async function getDashboardTiltifyToken() {
     throw new Error("Missing Tiltify Client ID or Client Secret (enter them in Tiltify Campaign Sync).");
   }
 
-  logTiltifyStatus("Requesting Tiltify OAuth token...");
+  logTiltifyStatus("Requesting Tiltify OAuth token...", false);
   const res = await fetch(TILTIFY_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -403,7 +440,7 @@ async function getDashboardTiltifyToken() {
   }
   cachedTiltifyToken = json.access_token;
   tokenExpiresAt = Date.now() + (json.expires_in || 7200) * 1000;
-  logTiltifyStatus("Tiltify OAuth token acquired.");
+  logTiltifyStatus("Tiltify OAuth token acquired.", false);
   return cachedTiltifyToken;
 }
 
@@ -452,7 +489,7 @@ async function resolveCampaignIdIfNeeded(token) {
     latestLookupConfig.entityType
   );
 
-  logTiltifyStatus("Resolving Tiltify " + parsed.entityType + " \"" + parsed.owner + "\" / campaign \"" + parsed.campaign + "\"...");
+  logTiltifyStatus("Resolving Tiltify " + parsed.entityType + " \"" + parsed.owner + "\" / campaign \"" + parsed.campaign + "\"...", false);
 
   const ownerEndpoint = parsed.entityType === "team"
     ? TILTIFY_API_BASE + "/teams/by/slug/" + encodeURIComponent(parsed.owner)
@@ -520,7 +557,7 @@ async function fetchTiltifyCampaignDirectly() {
     return;
   }
 
-  logTiltifyStatus("Starting campaign sync" + (campaignIdHint ? " for campaignId=" + campaignIdHint : "...") + "");
+  logTiltifyStatus("Starting campaign sync" + (campaignIdHint ? " for campaignId=" + campaignIdHint : "..."), false);
   const token = await getDashboardTiltifyToken();
   const campaignId = await resolveCampaignIdIfNeeded(token);
   if (!campaignId) {
@@ -1052,10 +1089,17 @@ function renderSavedRoundsList() {
     return "<div class=\"manager-item\">" +
       "<span>" + escapeHtml(r.roundName) + " (BO" + escapeHtml(String(r.bestOf ?? 3)) + ") - " + escapeHtml(r.gimmickTitle) + "</span>" +
       "<div class=\"item-actions\">" +
+        "<button type=\"button\" class=\"btn btn-outline btn-sm edit-round-btn\" data-round-id=\"" + escapeHtml(id) + "\">Edit</button>" +
         "<button type=\"button\" class=\"btn btn-danger-sm remove-round-btn\" data-round-id=\"" + escapeHtml(id) + "\">Remove</button>" +
       "</div>" +
     "</div>";
   }).join("");
+
+  container.querySelectorAll(".edit-round-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      openEditRoundModal(btn.dataset.roundId);
+    });
+  });
 
   container.querySelectorAll(".remove-round-btn").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -1374,6 +1418,5 @@ function escapeHtml(str) {
     }[m];
   });
 }
-
 
 checkDiscordAuth();

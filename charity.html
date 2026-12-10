@@ -289,7 +289,7 @@
             </div>
 
             <button type="submit" id="updateLiveBtn" class="btn btn-primary btn-full">Update Live Overlay</button>
-            <button type="button" id="replayDonationPopupBtn" class="btn btn-accent btn-full">Replay Latest Donation Popup</button>
+            <button type="button" id="replayDonationPopupBtn" class="btn btn-accent btn-full">Send Test Donation</button>
           </form>
         </div>
 
@@ -398,6 +398,39 @@
       </form>
     </div>
   </div>
+
+  <!-- Edit Round / Gimmick Preset Modal -->
+<div id="editRoundModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editRoundModalTitle">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3 id="editRoundModalTitle">Edit Round & Gimmick Preset</h3>
+      <button id="closeEditRoundModal" type="button" class="icon-btn" aria-label="Close modal">×</button>
+    </div>
+    <form id="editRoundModalForm" class="stack-form">
+      <input type="hidden" id="modalRoundId" />
+      <label class="field-group">
+        <span>Round Name</span>
+        <input id="modalRoundName" type="text" required />
+      </label>
+      <label class="field-group">
+        <span>Best Of</span>
+        <input id="modalRoundBestOf" type="number" min="1" step="1" required />
+      </label>
+      <label class="field-group">
+        <span>Gimmick Title</span>
+        <input id="modalRoundGimmickTitle" type="text" required />
+      </label>
+      <label class="field-group">
+        <span>Gimmick Description</span>
+        <textarea id="modalRoundGimmickDesc" rows="4" required></textarea>
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="cancelEditRoundModal" class="btn btn-outline">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Changes</button>
+      </div>
+    </form>
+  </div>
+</div>
 
   <!-- Confirmation Modal -->
   <div id="confirmModal" class="modal-backdrop hidden">
