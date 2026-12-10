@@ -184,7 +184,7 @@ async function checkDiscordAuth() {
       await auth.signOut();
       sessionStorage.removeItem("discord_token");
       const errEl = document.getElementById("authError");
-      errEl.textContent = "Access Denied: Discord user " + user.username + " (" + user.id + ") is not authorized.";
+      errEl.textContent = "Access Denied: Discord user " + user.username + " (" + user.id + ") is not authorized. Contact TGG for help.";
       errEl.classList.remove("hidden");
       return;
     }
@@ -965,6 +965,27 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
       await queueSync(false);
     }
   );
+});
+
+async function setMasterWidgetsEnabled(enabled) {
+  const isEnabled = Boolean(enabled);
+  const toggleEl = document.getElementById("masterWidgetsToggle");
+  const labelEl = document.getElementById("masterWidgetsStateLabel");
+  if (toggleEl) toggleEl.checked = isEnabled;
+  if (labelEl) labelEl.textContent = isEnabled ? "ENABLED" : "DISABLED";
+
+  // Writes only a single boolean to Firebase (minimal bandwidth)
+  await fetch(dbBaseUrl + "/config/widgetsEnabled.json?auth=" + encodeURIComponent(idToken), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(isEnabled)
+  });
+}
+
+document.getElementById("masterWidgetsToggle").addEventListener("change", function (e) {
+  setMasterWidgetsEnabled(e.target.checked).catch(function (err) {
+    console.error("[Control Page] Failed to update widgetsEnabled:", err);
+  });
 });
 
 function showPageTab(targetId) {
