@@ -171,7 +171,7 @@
         <div class="master-toggle-row">
           <div class="master-toggle-copy">
             <span class="master-toggle-badge">MASTER CONTROL</span>
-            <h2 class="master-toggle-title">Enable/Disable Charity Widgets & Alerts</h2>
+            <h2 class="master-toggle-title">Enable/Disable Charity Overlays</h2>
           </div>
           <label class="switch-control" for="masterWidgetsToggle">
             <input type="checkbox" id="masterWidgetsToggle" checked />
@@ -201,12 +201,12 @@
             <input type="text" id="tiltifyCampaignSlug" placeholder="e.g. charity-cup" required />
           </div>
           <div>
-            <label class="subfont">Tiltify Client ID (Optional Override)</label>
-            <input type="text" id="tiltifyClientIdInput" placeholder="Uses secrets if blank" />
+            <label class="subfont">Tiltify Client ID</label>
+            <input type="text" id="tiltifyClientIdInput" placeholder="Tiltify App Client ID" autocomplete="off" />
           </div>
           <div>
-            <label class="subfont">Tiltify Client Secret (Optional Override)</label>
-            <input type="password" id="tiltifyClientSecretInput" placeholder="Uses secrets if blank" />
+            <label class="subfont">Tiltify Client Secret</label>
+            <input type="password" id="tiltifyClientSecretInput" placeholder="Tiltify App Client Secret" autocomplete="new-password" />
           </div>
           <div class="align-end">
             <button type="submit" class="btn btn-accent">Sync Campaign</button>

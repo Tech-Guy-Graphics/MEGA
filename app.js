@@ -137,7 +137,6 @@ let accessUsersMap = {};
 let latestDonationsMap = {};
 let latestCharityData = null;
 let latestLookupConfig = null;
-let secretsConfig = null;
 let cachedTiltifyToken = null;
 let tokenExpiresAt = 0;
 let donorSearchQuery = "";
@@ -351,8 +350,17 @@ function renderGimmickDescriptionHtml(rawText) {
 }
 
 function getTiltifyCredsForDashboard() {
-  const clientId = (latestLookupConfig && latestLookupConfig.tiltifyClientId) || (secretsConfig && secretsConfig.tiltifyClientId) || "";
-  const clientSecret = (latestLookupConfig && latestLookupConfig.tiltifyClientSecret) || (secretsConfig && secretsConfig.tiltifyClientSecret) || "";
+  const inputId = document.getElementById("tiltifyClientIdInput")?.value?.trim() || "";
+  const inputSecret = document.getElementById("tiltifyClientSecretInput")?.value?.trim() || "";
+  const savedId = sessionStorage.getItem("tiltify_client_id") || "";
+  const savedSecret = sessionStorage.getItem("tiltify_client_secret") || "";
+
+  const clientId = inputId || (latestLookupConfig && latestLookupConfig.tiltifyClientId) || savedId || "";
+  const clientSecret = inputSecret || (latestLookupConfig && latestLookupConfig.tiltifyClientSecret) || savedSecret || "";
+
+  if (inputId) sessionStorage.setItem("tiltify_client_id", inputId);
+  if (inputSecret) sessionStorage.setItem("tiltify_client_secret", inputSecret);
+
   return { clientId: clientId, clientSecret: clientSecret };
 }
 
@@ -381,11 +389,6 @@ async function getDashboardTiltifyToken() {
 }
 
 async function fetchTiltifyCampaignDirectly() {
-  if (!secretsConfig) {
-    const secSnap = await db.ref("secrets").once("value");
-    secretsConfig = secSnap.val() || {};
-  }
-
   const campaignId = latestLookupConfig && latestLookupConfig.campaignId;
   if (!campaignId) return;
 
@@ -674,6 +677,8 @@ function initDashboardListeners() {
   db.ref("config/widgetsEnabled").on("value", function (snap) {
     const val = snap.val();
     syncMasterToggleUi(val === null ? true : Boolean(val));
+  }, function (err) {
+    console.warn("[Dashboard] widgetsEnabled listener error:", err.message);
   });
 
   db.ref("config/tiltifyLookup").on("value", function (snap) {
@@ -699,9 +704,10 @@ function initDashboardListeners() {
     fetchTiltifyCampaignDirectly().catch(function (err) {
       console.warn("Tiltify direct fetch error:", err);
     });
+  }, function (err) {
+    console.warn("[Dashboard] tiltifyLookup listener error:", err.message);
   });
 
-  fetchTiltifyCampaignDirectly().catch(function () {});
   setInterval(function () {
     fetchTiltifyCampaignDirectly().catch(function () {});
   }, 30000);
@@ -1074,6 +1080,11 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
   const clientIdOverride = document.getElementById("tiltifyClientIdInput").value.trim();
   const clientSecretOverride = document.getElementById("tiltifyClientSecretInput").value.trim();
 
+  if (clientIdOverride) sessionStorage.setItem("tiltify_client_id", clientIdOverride);
+  if (clientSecretOverride) sessionStorage.setItem("tiltify_client_secret", clientSecretOverride);
+  cachedTiltifyToken = null;
+  tokenExpiresAt = 0;
+
   async function queueSync(postHistory) {
     const payload = {
       entityType: entityType,
@@ -1087,6 +1098,7 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
     if (clientSecretOverride) payload.tiltifyClientSecret = clientSecretOverride;
 
     await db.ref("config/tiltifyLookup").update(payload);
+    await fetchTiltifyCampaignDirectly().catch(function () {});
   }
 
   openConfirmModal(
@@ -1103,8 +1115,14 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
 
 async function setMasterWidgetsEnabled(enabled) {
   const isEnabled = Boolean(enabled);
+  const prevEnabled = document.getElementById("masterWidgetsToggle")?.checked ?? true;
   syncMasterToggleUi(isEnabled);
-  await db.ref("config/widgetsEnabled").set(isEnabled);
+  try {
+    await db.ref("config/widgetsEnabled").set(isEnabled);
+  } catch (err) {
+    syncMasterToggleUi(!prevEnabled);
+    throw err;
+  }
 }
 
 document.getElementById("masterWidgetsToggle").addEventListener("change", function (e) {
