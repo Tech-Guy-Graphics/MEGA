@@ -302,6 +302,14 @@ function setupPresence(user) {
 // ==========================================
 // 6. FORMATTING, TILTIFY API FETCH & TIMESTAMPS
 // ==========================================
+function logTiltifyStatus(msg, isError) {
+  if (isError) {
+    console.error("[Tiltify Sync] " + msg);
+  } else {
+    console.log("[Tiltify Sync] " + msg);
+  }
+}
+
 function formatRelativeTime(isoOrMs) {
   const timeMs = typeof isoOrMs === "number" ? isoOrMs : Date.parse(isoOrMs);
   if (!timeMs || Number.isNaN(timeMs)) return "now";
@@ -366,6 +374,7 @@ function getTiltifyCredsForDashboard() {
 
 async function getDashboardTiltifyToken() {
   if (cachedTiltifyToken && Date.now() < tokenExpiresAt - 60000) {
+    logTiltifyStatus("Using cached Tiltify OAuth token.");
     return cachedTiltifyToken;
   }
   const creds = getTiltifyCredsForDashboard();
@@ -373,6 +382,7 @@ async function getDashboardTiltifyToken() {
     throw new Error("Missing Tiltify Client ID or Client Secret (enter them in Tiltify Campaign Sync).");
   }
 
+  logTiltifyStatus("Requesting Tiltify OAuth token...");
   const res = await fetch(TILTIFY_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -385,7 +395,7 @@ async function getDashboardTiltifyToken() {
   });
   if (!res.ok) {
     const errText = await res.text().catch(function () { return ""; });
-    throw new Error("Tiltify token error (" + res.status + ")" + (errText ? ": " + errText : ""));
+    throw new Error("Tiltify token HTTP " + res.status + (errText ? " - " + errText : ""));
   }
   const json = await res.json();
   if (!json.access_token) {
@@ -393,6 +403,7 @@ async function getDashboardTiltifyToken() {
   }
   cachedTiltifyToken = json.access_token;
   tokenExpiresAt = Date.now() + (json.expires_in || 7200) * 1000;
+  logTiltifyStatus("Tiltify OAuth token acquired.");
   return cachedTiltifyToken;
 }
 
@@ -440,6 +451,8 @@ async function resolveCampaignIdIfNeeded(token) {
     latestLookupConfig.campaignSlug,
     latestLookupConfig.entityType
   );
+
+  logTiltifyStatus("Resolving Tiltify " + parsed.entityType + " \"" + parsed.owner + "\" / campaign \"" + parsed.campaign + "\"...");
 
   const ownerEndpoint = parsed.entityType === "team"
     ? TILTIFY_API_BASE + "/teams/by/slug/" + encodeURIComponent(parsed.owner)
@@ -495,17 +508,25 @@ async function resolveCampaignIdIfNeeded(token) {
 
 async function fetchTiltifyCampaignDirectly() {
   const statusEl = document.getElementById("tiltifyStatus");
+  const campaignIdHint = latestLookupConfig && latestLookupConfig.campaignId ? String(latestLookupConfig.campaignId) : "";
   const creds = getTiltifyCredsForDashboard();
+
   if (!creds.clientId || !creds.clientSecret) {
+    const msg = "Tiltify Client ID / Client Secret not entered in dashboard (widget handles Tiltify sync).";
+    logTiltifyStatus(msg, false);
     if (statusEl && !statusEl.textContent) {
-      statusEl.textContent = "Enter Tiltify Client ID and Client Secret to load campaign data.";
+      statusEl.textContent = msg;
     }
     return;
   }
 
+  logTiltifyStatus("Starting campaign sync" + (campaignIdHint ? " for campaignId=" + campaignIdHint : "...") + "");
   const token = await getDashboardTiltifyToken();
   const campaignId = await resolveCampaignIdIfNeeded(token);
-  if (!campaignId) return;
+  if (!campaignId) {
+    logTiltifyStatus("No campaignId or owner/campaign slug available yet.", false);
+    return;
+  }
 
   const headers = { Authorization: "Bearer " + token, Accept: "application/json" };
 
@@ -604,6 +625,8 @@ async function fetchTiltifyCampaignDirectly() {
   renderCharityAndMatches(charityPayload);
   renderDonations(donationsMap, newlyArrived, true);
 
+  const connectedMsg = "Connected: \"" + charityPayload.title + "\" — Raised $" + charityPayload.raised.toFixed(2) + " / $" + charityPayload.goal.toFixed(2) + " (" + rawDonations.length + " donations)";
+  logTiltifyStatus(connectedMsg, false);
   if (statusEl) {
     statusEl.textContent = "Connected: \"" + charityPayload.title + "\" (Campaign ID: " + campaignId + ")";
   }
@@ -804,13 +827,17 @@ function initDashboardListeners() {
     const val = snap.val();
     syncMasterToggleUi(val === null ? true : Boolean(val));
   }, function (err) {
-    console.warn("[Dashboard] widgetsEnabled listener error:", err.message);
+    logTiltifyStatus("widgetsEnabled listener error: " + err.message, true);
   });
 
   db.ref("config/tiltifyLookup").on("value", function (snap) {
     const cfg = snap.val();
-    if (!cfg) return;
+    if (!cfg) {
+      logTiltifyStatus("No config/tiltifyLookup found in database yet.", false);
+      return;
+    }
     latestLookupConfig = cfg;
+    logTiltifyStatus("Received tiltifyLookup update: status=" + (cfg.status || "unknown") + ", campaignId=" + (cfg.campaignId || "none"), false);
 
     document.getElementById("tiltifyEntityType").value = cfg.entityType || "user";
     document.getElementById("tiltifyOwnerSlug").value = cfg.ownerSlug || "";
@@ -820,7 +847,7 @@ function initDashboardListeners() {
 
     const statusEl = document.getElementById("tiltifyStatus");
     if (cfg.status === "connected") {
-      statusEl.textContent = "Connected: \"" + cfg.resolvedName + "\" (Campaign ID: " + cfg.campaignId + ")";
+      statusEl.textContent = "Connected: \"" + (cfg.resolvedName || cfg.campaignId) + "\" (Campaign ID: " + cfg.campaignId + ")";
     } else if (cfg.status === "error") {
       statusEl.textContent = "Lookup Error: " + (cfg.errorMessage || "Could not find campaign.");
     } else if (cfg.status === "pending") {
@@ -828,16 +855,17 @@ function initDashboardListeners() {
     }
 
     fetchTiltifyCampaignDirectly().catch(function (err) {
-      console.warn("[Dashboard] Tiltify fetch error:", err.message || err);
-      if (statusEl) statusEl.textContent = "Tiltify API Error: " + (err.message || err);
+      const errMsg = err && err.message ? err.message : String(err);
+      logTiltifyStatus("Fetch failed: " + errMsg, true);
+      if (statusEl) statusEl.textContent = "Tiltify API Error: " + errMsg;
     });
   }, function (err) {
-    console.warn("[Dashboard] tiltifyLookup listener error:", err.message);
+    logTiltifyStatus("tiltifyLookup listener error: " + err.message, true);
   });
 
   setInterval(function () {
     fetchTiltifyCampaignDirectly().catch(function (err) {
-      console.warn("[Dashboard] Tiltify poll error:", err.message || err);
+      logTiltifyStatus("Poll error: " + (err && err.message ? err.message : String(err)), true);
     });
   }, 30000);
 
@@ -1141,16 +1169,32 @@ document.getElementById("liveControlForm").addEventListener("submit", async func
 });
 
 document.getElementById("replayDonationPopupBtn").addEventListener("click", async function () {
-  const sorted = Object.values(latestDonationsMap).sort(function (a, b) {
-    return Date.parse(b.completedAt || 0) - Date.parse(a.completedAt || 0);
-  });
-  const latest = sorted[0];
-  if (!latest) return;
+  const activeMatchNow = Boolean(
+    latestCharityData &&
+    latestCharityData.activeMatch &&
+    Number(latestCharityData.activeMatch.endsAt || 0) > Date.now()
+  );
 
-  await db.ref("publicState/replayDonation").set({
-    replayId: Date.now(),
-    donation: latest
-  });
+  const testDonation = {
+    id: "test-" + Date.now(),
+    donorName: "Test Donor",
+    amount: 25,
+    currency: "USD",
+    comment: "Test donation alert preview!",
+    completedAt: new Date().toISOString(),
+    matchMultiplier: activeMatchNow ? Number(latestCharityData.activeMatch.multiplier || 2) : 0
+  };
+
+  logTiltifyStatus("Triggering test donation popup ($25.00, matchMultiplier=" + testDonation.matchMultiplier + ").", false);
+
+  try {
+    await db.ref("publicState/replayDonation").set({
+      replayId: Date.now(),
+      donation: testDonation
+    });
+  } catch (err) {
+    logTiltifyStatus("Failed to write test donation to DB: " + (err && err.message ? err.message : String(err)), true);
+  }
 });
 
 document.getElementById("panelAddTeam").addEventListener("submit", async function (e) {
@@ -1231,9 +1275,10 @@ document.getElementById("tiltifyLookupForm").addEventListener("submit", function
     try {
       await fetchTiltifyCampaignDirectly();
     } catch (err) {
-      console.warn("[Dashboard] Tiltify sync error:", err.message || err);
+      const errMsg = err && err.message ? err.message : String(err);
+      logTiltifyStatus("Sync error: " + errMsg, true);
       const statusEl = document.getElementById("tiltifyStatus");
-      if (statusEl) statusEl.textContent = "Tiltify API Error: " + (err.message || err);
+      if (statusEl) statusEl.textContent = "Tiltify API Error: " + errMsg;
     }
   }
 
@@ -1329,5 +1374,6 @@ function escapeHtml(str) {
     }[m];
   });
 }
+
 
 checkDiscordAuth();
