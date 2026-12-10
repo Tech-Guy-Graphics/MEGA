@@ -1318,7 +1318,7 @@ document.querySelectorAll(".preset-tab-btn").forEach(function (btn) {
   });
 });
 
-function escapeOverlayHtml(str) {
+function escapeHtml(str) {
   return String(str != null ? str : "").replace(/[&<>"']/g, function (m) {
     return {
       "&": "&amp;",
